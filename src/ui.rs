@@ -467,7 +467,7 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
         dim,
     )));
     lines.push(Line::from(Span::styled(
-        "Конфиг: TOML, по умолчанию /etc/netwatch/config.toml.",
+        "Конфиг: ~/.config/netwatch/config.toml (XDG_CONFIG_HOME).",
         dim,
     )));
     lines.push(Line::from(Span::styled(

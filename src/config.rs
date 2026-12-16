@@ -1,7 +1,8 @@
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,46 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(5);
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 pub const DEFAULT_HISTORY: usize = 60;
-pub const DEFAULT_CONFIG_PATH: &str = "/etc/netwatch/config.toml";
+/// Старый системный путь: используется только для однократной миграции
+/// существующего конфига в домашний каталог пользователя.
+const LEGACY_CONFIG_PATH: &str = "/etc/netwatch/config.toml";
+
+/// Путь к пользовательскому конфигу по умолчанию:
+/// `$XDG_CONFIG_HOME/netwatch/config.toml` (если переменная задана и
+/// абсолютна), иначе `$HOME/.config/netwatch/config.toml`.
+pub fn default_config_path() -> Result<PathBuf, String> {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME");
+    let home = std::env::var_os("HOME");
+    default_config_path_from(xdg.as_deref(), home.as_deref())
+}
+
+fn default_config_path_from(xdg: Option<&OsStr>, home: Option<&OsStr>) -> Result<PathBuf, String> {
+    if let Some(xdg) = xdg {
+        let path = Path::new(xdg);
+        if !xdg.is_empty() && path.is_absolute() {
+            return Ok(path.join("netwatch").join("config.toml"));
+        }
+    }
+    if let Some(home) = home {
+        if !home.is_empty() {
+            return Ok(Path::new(home)
+                .join(".config")
+                .join("netwatch")
+                .join("config.toml"));
+        }
+    }
+    Err("не удалось определить каталог настроек пользователя \
+         (HOME и XDG_CONFIG_HOME не заданы); укажите путь через --config"
+        .into())
+}
+
+/// Возвращает путь к конфигу: явный `--config` или пользовательский по умолчанию.
+pub fn resolve_config_path(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
+    match explicit {
+        Some(path) => Ok(path),
+        None => default_config_path(),
+    }
+}
 
 const MAX_DURATION_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
@@ -80,6 +120,48 @@ struct RawTarget {
 }
 
 impl Config {
+    /// Загружает конфиг по умолчанию, а если пользовательского файла ещё нет —
+    /// при наличии валидного старого `/etc/netwatch/config.toml` копирует его
+    /// в домашний каталог, иначе создаёт пустой файл (0 байт).
+    pub fn load_or_create_default(path: &Path) -> Result<Self, String> {
+        Self::load_or_create_with_legacy(path, Path::new(LEGACY_CONFIG_PATH))
+    }
+
+    fn load_or_create_with_legacy(path: &Path, legacy: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            Self::migrate_legacy_if_valid(path, legacy)?;
+        }
+        Self::load_or_create(path)
+    }
+
+    fn migrate_legacy_if_valid(path: &Path, legacy: &Path) -> Result<(), String> {
+        let Ok(text) = fs::read_to_string(legacy) else {
+            return Ok(());
+        };
+        if text.trim().is_empty() || Self::from_toml(&text).is_err() {
+            return Ok(());
+        }
+
+        Self::ensure_parent_dir(path)?;
+        match OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(mut file) => {
+                file.write_all(text.as_bytes())
+                    .and_then(|_| file.flush())
+                    .map_err(|e| {
+                        format!("не удалось записать конфиг {}: {}", path.display(), e)
+                    })?;
+                Ok(())
+            }
+            // Пользовательский файл уже создан — не трогаем его.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+            Err(error) => Err(format!(
+                "не удалось создать конфиг {}: {}",
+                path.display(),
+                error
+            )),
+        }
+    }
+
     /// Загружает конфиг, а если файла ещё нет — создаёт пустой файл (0 байт)
     /// и запускается со значениями по умолчанию и пустым списком целей.
     pub fn load_or_create(path: &Path) -> Result<Self, String> {
@@ -89,7 +171,7 @@ impl Config {
         Self::load(path)
     }
 
-    fn create_empty_file(path: &Path) -> Result<(), String> {
+    fn ensure_parent_dir(path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() && !parent.exists() {
                 fs::create_dir_all(parent).map_err(|e| {
@@ -97,6 +179,11 @@ impl Config {
                 })?;
             }
         }
+        Ok(())
+    }
+
+    fn create_empty_file(path: &Path) -> Result<(), String> {
+        Self::ensure_parent_dir(path)?;
 
         match OpenOptions::new().write(true).create_new(true).open(path) {
             Ok(_) => Ok(()),
@@ -567,5 +654,85 @@ port = 443
         let target = validate_target("a", "127.0.0.1", None).unwrap();
         let err = append_target_to_file(&path, &target).unwrap_err();
         assert!(err.contains("не удалось прочитать"), "неожиданная ошибка: {err}");
+    }
+
+    #[test]
+    fn default_config_path_prefers_xdg_then_home() {
+        let xdg = OsStr::new("/tmp/xdg");
+        let home = OsStr::new("/home/user");
+
+        assert_eq!(
+            default_config_path_from(Some(xdg), Some(home)).unwrap(),
+            PathBuf::from("/tmp/xdg/netwatch/config.toml")
+        );
+        assert_eq!(
+            default_config_path_from(None, Some(home)).unwrap(),
+            PathBuf::from("/home/user/.config/netwatch/config.toml")
+        );
+        assert_eq!(
+            default_config_path_from(Some(OsStr::new("relative")), Some(home)).unwrap(),
+            PathBuf::from("/home/user/.config/netwatch/config.toml")
+        );
+        assert_eq!(
+            default_config_path_from(Some(OsStr::new("")), Some(home)).unwrap(),
+            PathBuf::from("/home/user/.config/netwatch/config.toml")
+        );
+        let err = default_config_path_from(None, None).unwrap_err();
+        assert!(err.contains("--config"), "неожиданная ошибка: {err}");
+    }
+
+    #[test]
+    fn load_or_create_default_migrates_valid_legacy_config() {
+        let base = temp_config_path("legacy").with_extension("");
+        let user_path = base.join("user").join("config.toml");
+        let legacy_path = base.join("legacy.toml");
+        fs::create_dir_all(&base).unwrap();
+        let legacy_text =
+            "[settings]\nhistory = 7\n\n[[targets]]\nname = \"old\"\nhost = \"127.0.0.1\"\n";
+        fs::write(&legacy_path, legacy_text).unwrap();
+
+        let config = Config::load_or_create_with_legacy(&user_path, &legacy_path).unwrap();
+        assert_eq!(config.settings.history, 7);
+        assert_eq!(config.targets.len(), 1);
+        assert_eq!(config.targets[0].name, "old");
+        assert_eq!(fs::read_to_string(&user_path).unwrap(), legacy_text);
+        assert_eq!(fs::read_to_string(&legacy_path).unwrap(), legacy_text);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn load_or_create_default_keeps_existing_user_config_over_legacy() {
+        let base = temp_config_path("legacy-existing").with_extension("");
+        let user_path = base.join("config.toml");
+        let legacy_path = base.join("legacy.toml");
+        fs::create_dir_all(&base).unwrap();
+        let user_text = "[[targets]]\nname = \"new\"\nhost = \"127.0.0.1\"\n";
+        let legacy_text = "[[targets]]\nname = \"old\"\nhost = \"127.0.0.2\"\n";
+        fs::write(&user_path, user_text).unwrap();
+        fs::write(&legacy_path, legacy_text).unwrap();
+
+        let config = Config::load_or_create_with_legacy(&user_path, &legacy_path).unwrap();
+        assert_eq!(config.targets.len(), 1);
+        assert_eq!(config.targets[0].name, "new");
+        assert_eq!(fs::read_to_string(&user_path).unwrap(), user_text);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn load_or_create_default_ignores_invalid_legacy_and_creates_empty() {
+        let base = temp_config_path("legacy-invalid").with_extension("");
+        let user_path = base.join("config.toml");
+        let legacy_path = base.join("legacy.toml");
+        fs::create_dir_all(&base).unwrap();
+        fs::write(&legacy_path, "not = [").unwrap();
+
+        let config = Config::load_or_create_with_legacy(&user_path, &legacy_path).unwrap();
+        assert!(config.targets.is_empty());
+        assert_eq!(config.settings.interval, DEFAULT_INTERVAL);
+        assert_eq!(fs::read_to_string(&user_path).unwrap(), "");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

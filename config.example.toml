@@ -1,5 +1,6 @@
 # Конфигурация netwatch.
-# Путь по умолчанию: /etc/netwatch/config.toml (переопределяется флагом --config).
+# Путь по умолчанию: ~/.config/netwatch/config.toml
+# (или $XDG_CONFIG_HOME/netwatch/config.toml); переопределяется флагом --config.
 
 [settings]
 # Период опроса целей. Поддерживаются единицы ms, s, m.

@@ -31,8 +31,8 @@ depends = "$auto, iputils-ping, traceroute | iputils-tracepath"
 extended-description = "Консольный монитор доступности сетевых ресурсов с TUI. Проверяет хосты по ICMP ping (если порт не указан) или TCP connect (если порт указан); в подробностях показывает маршрут до цели."
 assets = [
     ["target/release/netwatch", "usr/bin/", "755"],
-    ["config.example.toml", "etc/netwatch/config.toml", "644"],
     ["README.md", "usr/share/doc/netwatch/README.md", "644"],
+    ["config.example.toml", "usr/share/doc/netwatch/config.example.toml", "644"],
     ["netwatch.1", "usr/share/man/man1/netwatch.1", "644"],
     ["completions/netwatch.bash", "usr/share/bash-completion/completions/netwatch", "644"],
     ["completions/_netwatch", "usr/share/zsh/vendor-completions/_netwatch", "644"],
