@@ -432,25 +432,40 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
+        let shortcut_key = normalize_shortcut_key(key);
+
+        if shortcut_key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(
+                shortcut_key.code,
+                KeyCode::Char('c') | KeyCode::Char('C')
+            )
         {
             return Action::Quit;
         }
 
         if self.add_form.is_some() {
+            // В форме ввода буквы должны попадать в поле как есть, без
+            // перевода раскладки в горячие клавиши.
             self.handle_add_form_key(key);
             return Action::Continue;
         }
 
+        let key = shortcut_key;
+
         if let Some(overlay) = self.overlay {
-            if overlay == Overlay::Details && key.code == KeyCode::Char('t') {
+            if overlay == Overlay::Details
+                && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T'))
+            {
                 self.ensure_route(self.selected, true);
                 return Action::Continue;
             }
             if matches!(
                 key.code,
-                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('?')
+                KeyCode::Esc
+                    | KeyCode::Enter
+                    | KeyCode::Char('q')
+                    | KeyCode::Char('Q')
+                    | KeyCode::Char('?')
             ) {
                 self.overlay = None;
             }
@@ -458,10 +473,12 @@ impl App {
         }
 
         match key.code {
-            KeyCode::Char('q') => return Action::Quit,
-            KeyCode::Char('a') => self.add_form = Some(AddTargetForm::new()),
-            KeyCode::Up | KeyCode::Char('k') => self.select_previous(),
-            KeyCode::Down | KeyCode::Char('j') => self.select_next(),
+            KeyCode::Char('q') | KeyCode::Char('Q') => return Action::Quit,
+            KeyCode::Char('a') | KeyCode::Char('A') => {
+                self.add_form = Some(AddTargetForm::new())
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => self.select_previous(),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => self.select_next(),
             KeyCode::Home | KeyCode::Char('g') => self.selected = 0,
             KeyCode::End | KeyCode::Char('G') => {
                 if !self.targets.is_empty() {
@@ -481,7 +498,7 @@ impl App {
                 }
             }
             KeyCode::Char('R') => self.monitor.check_all(),
-            KeyCode::Char('p') | KeyCode::Char(' ') => self.toggle_pause(),
+            KeyCode::Char('p') | KeyCode::Char('P') | KeyCode::Char(' ') => self.toggle_pause(),
             _ => {}
         }
         Action::Continue
@@ -629,6 +646,64 @@ impl App {
         if let Some(form) = self.add_form.as_mut() {
             form.error = Some(message);
         }
+    }
+}
+
+/// Переводит букву русской раскладки ЙЦУКЕН в соответствующую клавишу
+/// английской QWERTY, сохраняя регистр. Нужна для горячих клавиш при
+/// активной русской раскладке (например, й → q, ф → a, к → r, К → R).
+fn map_ru_to_en(c: char) -> Option<char> {
+    let lower = c.to_lowercase().next()?;
+    let latin = match lower {
+        'й' => 'q',
+        'ц' => 'w',
+        'у' => 'e',
+        'к' => 'r',
+        'е' => 't',
+        'н' => 'y',
+        'г' => 'u',
+        'ш' => 'i',
+        'щ' => 'o',
+        'з' => 'p',
+        'х' => '[',
+        'ъ' => ']',
+        'ф' => 'a',
+        'ы' => 's',
+        'в' => 'd',
+        'а' => 'f',
+        'п' => 'g',
+        'р' => 'h',
+        'о' => 'j',
+        'л' => 'k',
+        'д' => 'l',
+        'ж' => ';',
+        'э' => '\'',
+        'я' => 'z',
+        'ч' => 'x',
+        'с' => 'c',
+        'м' => 'v',
+        'и' => 'b',
+        'т' => 'n',
+        'ь' => 'm',
+        'б' => ',',
+        'ю' => '.',
+        '.' => '/',
+        _ => return None,
+    };
+    Some(if c.is_uppercase() {
+        latin.to_ascii_uppercase()
+    } else {
+        latin
+    })
+}
+
+fn normalize_shortcut_key(key: KeyEvent) -> KeyEvent {
+    match key.code {
+        KeyCode::Char(c) => match map_ru_to_en(c) {
+            Some(mapped) => KeyEvent::new(KeyCode::Char(mapped), key.modifiers),
+            None => key,
+        },
+        _ => key,
     }
 }
 
@@ -1066,5 +1141,92 @@ mod tests {
             assert!(Instant::now() < deadline, "маршрут не пришёл за 5 с");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn maps_russian_layout_letters_to_qwerty() {
+        assert_eq!(map_ru_to_en('й'), Some('q'));
+        assert_eq!(map_ru_to_en('Й'), Some('Q'));
+        assert_eq!(map_ru_to_en('к'), Some('r'));
+        assert_eq!(map_ru_to_en('К'), Some('R'));
+        assert_eq!(map_ru_to_en('ф'), Some('a'));
+        assert_eq!(map_ru_to_en('з'), Some('p'));
+        assert_eq!(map_ru_to_en('е'), Some('t'));
+        assert_eq!(map_ru_to_en('с'), Some('c'));
+        assert_eq!(map_ru_to_en('л'), Some('k'));
+        assert_eq!(map_ru_to_en('о'), Some('j'));
+        assert_eq!(map_ru_to_en('п'), Some('g'));
+        assert_eq!(map_ru_to_en('П'), Some('G'));
+        assert_eq!(map_ru_to_en('q'), None);
+        assert_eq!(map_ru_to_en('ё'), None);
+    }
+
+    #[test]
+    fn russian_layout_shortcuts_work() {
+        let mut app = App::new_for_test(config_with_targets(3, 10));
+
+        app.handle_key(key(KeyCode::Char('ф'))); // a — добавить
+        assert!(app.add_form.is_some());
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.add_form.is_none());
+
+        app.handle_key(key(KeyCode::Char('л'))); // k — вверх
+        assert_eq!(app.selected, 2);
+        app.handle_key(key(KeyCode::Char('о'))); // j — вниз
+        assert_eq!(app.selected, 0);
+        app.handle_key(key(KeyCode::Char('П'))); // G — в конец
+        assert_eq!(app.selected, 2);
+        app.handle_key(key(KeyCode::Char('п'))); // g — в начало
+        assert_eq!(app.selected, 0);
+
+        app.handle_key(key(KeyCode::Char('з'))); // p — пауза
+        assert!(app.paused);
+        app.handle_key(key(KeyCode::Char('з')));
+        assert!(!app.paused);
+
+        app.handle_key(key(KeyCode::Char('?')));
+        assert_eq!(app.overlay, Some(Overlay::Help));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Char('й'))), // q — закрыть справку
+            Action::Continue
+        );
+        assert_eq!(app.overlay, None);
+        assert_eq!(
+            app.handle_key(key(KeyCode::Char('й'))), // q — выход
+            Action::Quit
+        );
+    }
+
+    #[test]
+    fn russian_ctrl_c_quits() {
+        let mut app = App::new_for_test(config_with_targets(1, 10));
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('с'), KeyModifiers::CONTROL)),
+            Action::Quit
+        );
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('С'), KeyModifiers::CONTROL)),
+            Action::Quit
+        );
+    }
+
+    #[test]
+    fn russian_letters_are_typed_in_add_form_and_refresh_details() {
+        let mut app = App::new_for_test(config_with_targets(1, 10));
+        app.handle_key(key(KeyCode::Char('ф'))); // a — открыть форму
+        type_text(&mut app, "й");
+        let form = app.add_form.as_ref().unwrap();
+        assert_eq!(form.name.value, "й");
+        assert_eq!(form.name.cursor, 1);
+        assert!(app.add_form.is_some());
+        app.handle_key(key(KeyCode::Esc));
+
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.overlay, Some(Overlay::Details));
+        app.handle_key(key(KeyCode::Char('е'))); // t — обновить маршрут, не закрывая окно
+        assert_eq!(app.overlay, Some(Overlay::Details));
+        assert!(app.routes.get(&0).is_some());
+        app.handle_key(key(KeyCode::Char('й'))); // q — закрыть подробности
+        assert_eq!(app.overlay, None);
     }
 }

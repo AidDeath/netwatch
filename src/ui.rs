@@ -468,6 +468,10 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
         "Маршрут строится в фоне при открытии подробностей.",
         dim,
     )));
+    lines.push(Line::from(Span::styled(
+        "Горячие клавиши работают в EN и RU (ЙЦУКЕН) раскладках.",
+        dim,
+    )));
 
     let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
     let width = HELP_OVERLAY_WIDTH.min(area.width.saturating_sub(4));
