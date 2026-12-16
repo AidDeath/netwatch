@@ -1,7 +1,8 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 
 use ratatui::DefaultTerminal;
@@ -14,6 +15,7 @@ use signal_hook::flag;
 use crate::config::{self, Config, Settings, Target};
 use crate::monitor::{Event as MonitorEvent, Monitor};
 use crate::probe::ProbeResult;
+use crate::route::{self, ROUTE_CACHE_TTL, RouteResult};
 use crate::ui;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -264,6 +266,28 @@ impl AddTargetForm {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct RouteEntry {
+    pub result: Option<RouteResult>,
+    pub loading: bool,
+    pub last_attempt: Option<Instant>,
+}
+
+impl RouteEntry {
+    fn new() -> Self {
+        Self {
+            result: None,
+            loading: false,
+            last_attempt: None,
+        }
+    }
+}
+
+struct RouteEvent {
+    index: usize,
+    result: RouteResult,
+}
+
 pub struct App {
     pub settings: Settings,
     pub targets: Vec<TargetState>,
@@ -271,9 +295,12 @@ pub struct App {
     pub paused: bool,
     pub overlay: Option<Overlay>,
     pub add_form: Option<AddTargetForm>,
+    pub routes: HashMap<usize, RouteEntry>,
     pub started_at: Instant,
     pub config_path: PathBuf,
     monitor: Monitor,
+    route_tx: Sender<RouteEvent>,
+    route_rx: Receiver<RouteEvent>,
 }
 
 impl App {
@@ -297,6 +324,7 @@ impl App {
         config_path: PathBuf,
         monitor: Monitor,
     ) -> Self {
+        let (route_tx, route_rx) = mpsc::channel();
         Self {
             settings,
             targets: targets.into_iter().map(TargetState::new).collect(),
@@ -304,9 +332,12 @@ impl App {
             paused: false,
             overlay: None,
             add_form: None,
+            routes: HashMap::new(),
             started_at: Instant::now(),
             config_path,
             monitor,
+            route_tx,
+            route_rx,
         }
     }
 
@@ -352,6 +383,52 @@ impl App {
                 }
             }
         }
+
+        while let Ok(update) = self.route_rx.try_recv() {
+            let entry = self
+                .routes
+                .entry(update.index)
+                .or_insert_with(RouteEntry::new);
+            entry.result = Some(update.result);
+            entry.loading = false;
+            entry.last_attempt = Some(Instant::now());
+        }
+    }
+
+    /// Запускает построение маршрута в фоне, если его ещё нет, он устарел
+    /// или запрошено принудительное обновление. Уже идущий запрос не дублируется.
+    pub fn ensure_route(&mut self, index: usize, force: bool) {
+        if index >= self.targets.len() {
+            return;
+        }
+        let should_start = match self.routes.get(&index) {
+            Some(entry) if entry.loading => false,
+            Some(entry) if !force => entry
+                .last_attempt
+                .map(|at| at.elapsed() >= ROUTE_CACHE_TTL)
+                .unwrap_or(true),
+            Some(_) => true,
+            None => true,
+        };
+        if !should_start {
+            return;
+        }
+
+        let now = Instant::now();
+        let entry = self
+            .routes
+            .entry(index)
+            .or_insert_with(RouteEntry::new);
+        entry.loading = true;
+        entry.last_attempt = Some(now);
+
+        let host = self.targets[index].target.host.clone();
+        let port = self.targets[index].target.port;
+        let route_tx = self.route_tx.clone();
+        std::thread::spawn(move || {
+            let result = route::lookup(&host, port);
+            let _ = route_tx.send(RouteEvent { index, result });
+        });
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
@@ -366,7 +443,11 @@ impl App {
             return Action::Continue;
         }
 
-        if self.overlay.is_some() {
+        if let Some(overlay) = self.overlay {
+            if overlay == Overlay::Details && key.code == KeyCode::Char('t') {
+                self.ensure_route(self.selected, true);
+                return Action::Continue;
+            }
             if matches!(
                 key.code,
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('?')
@@ -387,7 +468,10 @@ impl App {
                     self.selected = self.targets.len() - 1;
                 }
             }
-            KeyCode::Enter => self.overlay = Some(Overlay::Details),
+            KeyCode::Enter => {
+                self.overlay = Some(Overlay::Details);
+                self.ensure_route(self.selected, false);
+            }
             KeyCode::Char('?') => self.overlay = Some(Overlay::Help),
             KeyCode::Char('r') => self.monitor.check_now(self.selected),
             KeyCode::Char('R') => self.monitor.check_all(),
@@ -865,5 +949,75 @@ mod tests {
         assert_eq!(form.name.value, "Новая цель");
         assert_eq!(form.host.value, "127.0.0.1");
         assert_eq!(app.targets.len(), 1);
+    }
+
+    #[test]
+    fn drain_events_updates_route_cache() {
+        let mut app = App::new_for_test(config_with_targets(1, 10));
+        app.routes.insert(
+            0,
+            RouteEntry {
+                result: None,
+                loading: true,
+                last_attempt: Some(Instant::now()),
+            },
+        );
+        app.route_tx
+            .send(RouteEvent {
+                index: 0,
+                result: RouteResult {
+                    destination: Some("1.1.1.1".into()),
+                    hops: vec![],
+                    tool: Some("tracepath".into()),
+                    error: None,
+                },
+            })
+            .unwrap();
+        app.drain_events();
+
+        let entry = app.routes.get(&0).unwrap();
+        assert!(!entry.loading);
+        assert_eq!(
+            entry.result.as_ref().unwrap().destination.as_deref(),
+            Some("1.1.1.1")
+        );
+    }
+
+    #[test]
+    fn opening_details_starts_route_lookup_without_duplicates() {
+        let mut app = App::new_for_test(config_with_targets(1, 10));
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.overlay, Some(Overlay::Details));
+        let entry = app.routes.get(&0).expect("маршрут должен запрашиваться");
+        assert!(entry.loading);
+        let first_attempt = entry.last_attempt;
+
+        app.ensure_route(0, false);
+        app.handle_key(key(KeyCode::Char('t')));
+        assert_eq!(app.routes.get(&0).unwrap().last_attempt, first_attempt);
+
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.overlay, None);
+    }
+
+    #[test]
+    #[ignore = "требует tracepath или traceroute"]
+    fn route_lookup_completes_for_localhost() {
+        let mut app = App::new_for_test(config_with_targets(1, 10));
+        app.handle_key(key(KeyCode::Enter));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            app.drain_events();
+            if let Some(entry) = app.routes.get(&0) {
+                if !entry.loading {
+                    let result = entry.result.as_ref().expect("результат маршрута");
+                    assert!(result.error.is_none(), "ошибка: {:?}", result.error);
+                    assert!(!result.hops.is_empty());
+                    break;
+                }
+            }
+            assert!(Instant::now() < deadline, "маршрут не пришёл за 5 с");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

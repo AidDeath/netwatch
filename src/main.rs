@@ -2,6 +2,7 @@ mod app;
 mod config;
 mod monitor;
 mod probe;
+mod route;
 mod ui;
 
 use std::path::PathBuf;

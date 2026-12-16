@@ -14,7 +14,7 @@ use crate::probe::format_timeout;
 const MIN_WIDTH: u16 = 76;
 const MIN_HEIGHT: u16 = 12;
 const SPARK_LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-const DETAILS_OVERLAY_WIDTH: u16 = 92;
+const DETAILS_OVERLAY_WIDTH: u16 = 112;
 const HELP_OVERLAY_WIDTH: u16 = 68;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
@@ -377,11 +377,12 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
     let dim = Style::new().fg(Color::Gray);
     let key_style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
 
-    let bindings: [(&str, &str); 10] = [
+    let bindings: [(&str, &str); 11] = [
         ("q / Ctrl+C", "выход"),
         ("↑ ↓ / k j", "выбор цели"),
         ("Home / End", "первая / последняя цель"),
         ("Enter", "подробности выбранной цели"),
+        ("t", "обновить маршрут в подробностях"),
         ("a", "добавить цель (сохранение в конфиг)"),
         ("r", "проверить выбранную цель сейчас"),
         ("R", "проверить все цели сейчас"),
@@ -417,6 +418,10 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
         "Новая цель сразу дописывается в файл настроек.",
         dim,
     )));
+    lines.push(Line::from(Span::styled(
+        "Маршрут строится в фоне при открытии подробностей.",
+        dim,
+    )));
 
     let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
     let width = HELP_OVERLAY_WIDTH.min(area.width.saturating_sub(4));
@@ -438,6 +443,65 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
         return;
     };
 
+    let width = DETAILS_OVERLAY_WIDTH
+        .min(area.width.saturating_sub(4))
+        .max(40);
+    let gap = 1u16;
+    let inner_width = width.saturating_sub(2);
+    let left_width = inner_width.saturating_sub(gap) / 2;
+    let right_width = inner_width.saturating_sub(left_width + gap);
+
+    let left_lines = build_details_left(app, state);
+    let right_lines = build_route_lines(app, app.selected, right_width as usize);
+    let max_lines = left_lines.len().max(right_lines.len()) as u16;
+    let height = (max_lines + 2)
+        .min(area.height.saturating_sub(2))
+        .max(8);
+    let popup = centered_rect(area, width, height);
+
+    let dim = Style::new().fg(Color::Gray);
+    let block = Block::bordered()
+        .title(
+            Line::from(" Детали ")
+                .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        )
+        .title_bottom(
+            Line::from(" t — обновить маршрут · Esc / Enter — закрыть ")
+                .right_aligned()
+                .style(dim),
+        )
+        .border_style(Style::new().fg(Color::Cyan));
+
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
+
+    let inner_area = Rect {
+        x: popup.x + 1,
+        y: popup.y + 1,
+        width: popup.width.saturating_sub(2),
+        height: popup.height.saturating_sub(2),
+    };
+    if inner_area.width == 0 || inner_area.height == 0 {
+        return;
+    }
+
+    let columns = Layout::horizontal([
+        Constraint::Length(left_width),
+        Constraint::Length(gap),
+        Constraint::Length(right_width),
+    ])
+    .split(inner_area);
+
+    frame.render_widget(Paragraph::new(left_lines), columns[0]);
+
+    let separators: Vec<Line<'static>> = (0..inner_area.height)
+        .map(|_| Line::from(Span::styled("│", Style::new().fg(Color::DarkGray))))
+        .collect();
+    frame.render_widget(Paragraph::new(separators), columns[1]);
+    frame.render_widget(Paragraph::new(right_lines), columns[2]);
+}
+
+fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
     let dim = Style::new().fg(Color::Gray);
     let label_style = Style::new().fg(Color::Gray);
     let value_style = Style::new().fg(Color::White);
@@ -459,7 +523,9 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
     lines.push(Line::from(vec![
         Span::styled("Адрес: ", label_style),
         Span::styled(state.target.address(), value_style),
-        Span::styled("   Проверка: ", label_style),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("Проверка: ", label_style),
         Span::raw(if state.target.port.is_some() {
             "TCP connect"
         } else {
@@ -469,11 +535,13 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
     lines.push(Line::from(vec![
         Span::styled("Интервал: ", label_style),
         Span::raw(format_duration_short(app.settings.interval)),
-        Span::styled("   Таймаут: ", label_style),
+        Span::styled(" · Таймаут: ", label_style),
         Span::raw(format_timeout(app.settings.timeout)),
-        Span::styled("   История: ", label_style),
-        Span::raw(format!("{} проверок", app.settings.history)),
-        Span::styled("   Работает: ", label_style),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("История: ", label_style),
+        Span::raw(app.settings.history.to_string()),
+        Span::styled(" · Работает: ", label_style),
         Span::raw(format_elapsed(app.started_at.elapsed())),
     ]));
     lines.push(Line::from(""));
@@ -483,7 +551,7 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
         Span::styled(format!("{} {}", symbol, status_label), symbol_style),
     ]));
     let checked = match state.last_checked {
-        Some(at) => format!("проверено {}", format_ago(at.elapsed())),
+        Some(at) => format_ago(at.elapsed()),
         None => "ещё не проверялось".to_string(),
     };
     lines.push(Line::from(vec![
@@ -502,7 +570,7 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
                 ),
             ];
             if let Some(latency) = sample.latency {
-                spans.push(Span::raw(format!("  ·  {}", format_latency(latency))));
+                spans.push(Span::raw(format!(" · {}", format_latency(latency))));
             }
             lines.push(Line::from(spans));
         }
@@ -514,7 +582,7 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
                     "ошибка",
                     Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
                 ),
-                Span::raw("  ·  "),
+                Span::raw(" · "),
                 Span::styled(error.to_string(), Style::new().fg(Color::Red)),
             ]));
         }
@@ -533,10 +601,10 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
         _ => "—".to_string(),
     };
     lines.push(Line::from(vec![
-        Span::styled("Задержка (окно): ", label_style),
+        Span::styled("Задержка: ", label_style),
         Span::raw(latency_text),
-        Span::styled("  (мин / сред / макс)", dim),
     ]));
+    lines.push(Line::from(Span::styled("  (мин / сред / макс)", dim)));
 
     let window_uptime = state.uptime_percent();
     let window_text = window_uptime
@@ -553,12 +621,9 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
     lines.push(Line::from(vec![
         Span::styled("Uptime: ", label_style),
         Span::styled(window_text, window_style),
-        Span::styled(" по окну  ·  ", dim),
+        Span::styled(" окно · ", dim),
         Span::raw(total_text),
-        Span::styled(
-            format!(" за всё время  ·  потерь {} из {}", stats.fail, stats.total),
-            dim,
-        ),
+        Span::styled(" всего", dim),
     ]));
 
     let last_success = match state.last_success {
@@ -566,15 +631,19 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
         None => "—".to_string(),
     };
     lines.push(Line::from(vec![
-        Span::styled("Проверок: ", label_style),
-        Span::raw(state.total_checks.to_string()),
-        Span::styled("   Успешных: ", label_style),
-        Span::raw(state.total_ok.to_string()),
-        Span::styled("   Последний успех: ", label_style),
+        Span::styled("Потери: ", label_style),
+        Span::raw(format!("{}/{}", stats.fail, stats.total)),
+        Span::styled(" · Успех: ", label_style),
         Span::raw(last_success),
     ]));
-
+    lines.push(Line::from(vec![
+        Span::styled("Проверок: ", label_style),
+        Span::raw(state.total_checks.to_string()),
+        Span::styled(" · Успешных: ", label_style),
+        Span::raw(state.total_ok.to_string()),
+    ]));
     lines.push(Line::from(""));
+
     let title = if state.history.is_empty() {
         "Последние проверки"
     } else {
@@ -606,26 +675,114 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
             spans.push(Span::raw(value));
         } else {
             spans.push(Span::styled(
-                sample.error.clone().unwrap_or_else(|| "неизвестная ошибка".into()),
+                sample
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "неизвестная ошибка".into()),
                 Style::new().fg(Color::Red),
             ));
         }
         lines.push(Line::from(spans));
     }
 
-    let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
-    let width = DETAILS_OVERLAY_WIDTH.min(area.width.saturating_sub(4));
-    let popup = centered_rect(area, width, height);
-    let block = Block::bordered()
-        .title(Line::from(" Детали ").style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)))
-        .title_bottom(Line::from(" Esc / Enter — закрыть ").right_aligned().style(dim))
-        .border_style(Style::new().fg(Color::Cyan));
+    lines
+}
 
-    let inner_height = popup.height.saturating_sub(2) as usize;
-    lines.truncate(inner_height);
+fn build_route_lines(app: &App, index: usize, width: usize) -> Vec<Line<'static>> {
+    let dim = Style::new().fg(Color::Gray);
+    let title_style = Style::new()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD);
+    let entry = app.routes.get(&index);
+    let loading = entry.map(|entry| entry.loading).unwrap_or(false);
+    let result = entry.and_then(|entry| entry.result.as_ref());
 
-    frame.render_widget(Clear, popup);
-    frame.render_widget(Paragraph::new(lines).block(block), popup);
+    let Some(result) = result else {
+        let mut lines = vec![Line::from(Span::styled("Маршрут", title_style))];
+        if loading {
+            lines.push(Line::from(Span::styled("определяется…", dim)));
+            lines.push(Line::from(Span::styled(
+                "tracepath / traceroute в фоне",
+                dim,
+            )));
+        } else {
+            lines.push(Line::from(Span::styled("нет данных (нажмите t)", dim)));
+        }
+        return lines;
+    };
+
+    let destination = result.destination.as_deref().unwrap_or("?");
+    let mut lines = vec![Line::from(vec![
+        Span::styled("Маршрут до ", title_style),
+        Span::styled(
+            destination.to_string(),
+            Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
+        ),
+    ])];
+
+    let mut subtitle = String::new();
+    if let Some(tool) = &result.tool {
+        subtitle.push_str(tool);
+        subtitle.push_str(&format!(
+            " · {} {}",
+            result.hops.len(),
+            plural_hops(result.hops.len())
+        ));
+    }
+    if loading {
+        if !subtitle.is_empty() {
+            subtitle.push_str(" · ");
+        }
+        subtitle.push_str("обновляется…");
+    }
+    if !subtitle.is_empty() {
+        lines.push(Line::from(Span::styled(subtitle, dim)));
+    }
+
+    if let Some(error) = &result.error {
+        for line in wrap_text(error, width.max(1), 2) {
+            lines.push(Line::from(Span::styled(
+                line,
+                Style::new().fg(Color::Red),
+            )));
+        }
+    }
+
+    if result.hops.is_empty() {
+        if result.error.is_none() {
+            lines.push(Line::from(Span::styled("переходы не получены", dim)));
+        }
+        return lines;
+    }
+
+    for hop in &result.hops {
+        let mut spans = vec![Span::styled(format!("{:>2}  ", hop.ttl), dim)];
+        match &hop.ip {
+            Some(ip) => {
+                let style = if ip == destination {
+                    Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new().fg(Color::White)
+                };
+                spans.push(Span::styled(ip.clone(), style));
+                if let Some(rtt) = hop.rtt {
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled(format_latency(rtt), dim));
+                }
+                if let Some(note) = &hop.note {
+                    spans.push(Span::raw(" "));
+                    spans.push(Span::styled(note.clone(), Style::new().fg(Color::Yellow)));
+                }
+            }
+            None => {
+                spans.push(Span::styled("*", Style::new().fg(Color::Yellow)));
+                spans.push(Span::styled("  нет ответа", dim));
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+
+    lines
 }
 
 fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
@@ -741,6 +898,20 @@ fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
         let cursor_x = popup.x + 1 + 7 + active_cursor_column;
         let cursor_y = popup.y + 1 + form.active as u16;
         frame.set_cursor_position((cursor_x, cursor_y));
+    }
+}
+
+fn plural_hops(count: usize) -> &'static str {
+    let mod100 = count % 100;
+    let mod10 = count % 10;
+    if (11..=14).contains(&mod100) {
+        "переходов"
+    } else if mod10 == 1 {
+        "переход"
+    } else if (2..=4).contains(&mod10) {
+        "перехода"
+    } else {
+        "переходов"
     }
 }
 
@@ -1036,6 +1207,96 @@ mod tests {
         let output = render_to_string(&mut app, 100, 30);
         assert!(output.contains("Детали"), "{output}");
         assert!(output.contains("Последние проверки"), "{output}");
+        assert!(output.contains("Маршрут"), "{output}");
+    }
+
+    #[test]
+    fn renders_details_with_route_hops() {
+        use crate::app::RouteEntry;
+        use crate::route::{RouteHop, RouteResult};
+        use std::time::Instant;
+
+        let mut app = App::new_for_test(test_config());
+        app.targets[0].apply(ProbeResult::up(Some(Duration::from_millis(1))), 20);
+        app.overlay = Some(Overlay::Details);
+        app.routes.insert(
+            0,
+            RouteEntry {
+                loading: false,
+                last_attempt: Some(Instant::now()),
+                result: Some(RouteResult {
+                    destination: Some("93.184.216.34".into()),
+                    tool: Some("tracepath".into()),
+                    error: None,
+                    hops: vec![
+                        RouteHop {
+                            ttl: 1,
+                            ip: Some("192.168.1.1".into()),
+                            rtt: Some(Duration::from_millis(1)),
+                            note: None,
+                        },
+                        RouteHop {
+                            ttl: 2,
+                            ip: None,
+                            rtt: None,
+                            note: None,
+                        },
+                        RouteHop {
+                            ttl: 3,
+                            ip: Some("93.184.216.34".into()),
+                            rtt: Some(Duration::from_millis(24)),
+                            note: Some("!H".into()),
+                        },
+                    ],
+                }),
+            },
+        );
+
+        let output = render_to_string(&mut app, 110, 30);
+        assert!(output.contains("Маршрут до 93.184.216.34"), "{output}");
+        assert!(output.contains("tracepath · 3 перехода"), "{output}");
+        assert!(output.contains("192.168.1.1"), "{output}");
+        assert!(output.contains("нет ответа"), "{output}");
+        assert!(output.contains("!H"), "{output}");
+        assert!(output.contains("обновить маршрут"), "{output}");
+    }
+
+    #[test]
+    fn renders_details_with_route_loading_and_error() {
+        use crate::app::RouteEntry;
+        use crate::route::RouteResult;
+        use std::time::Instant;
+
+        let mut app = App::new_for_test(test_config());
+        app.overlay = Some(Overlay::Details);
+        app.routes.insert(
+            0,
+            RouteEntry {
+                loading: true,
+                last_attempt: Some(Instant::now()),
+                result: None,
+            },
+        );
+        let output = render_to_string(&mut app, 100, 24);
+        assert!(output.contains("Маршрут"), "{output}");
+        assert!(output.contains("определяется…"), "{output}");
+
+        app.routes.insert(
+            0,
+            RouteEntry {
+                loading: false,
+                last_attempt: Some(Instant::now()),
+                result: Some(RouteResult {
+                    destination: Some("10.0.0.1".into()),
+                    tool: None,
+                    error: Some("tracepath не найден".into()),
+                    hops: vec![],
+                }),
+            },
+        );
+        let output = render_to_string(&mut app, 100, 24);
+        assert!(output.contains("Маршрут до 10.0.0.1"), "{output}");
+        assert!(output.contains("tracepath не найден"), "{output}");
     }
 
     #[test]
@@ -1102,5 +1363,10 @@ mod tests {
         assert_eq!(format_ago(Duration::from_millis(500)), "только что");
         assert_eq!(format_ago(Duration::from_secs(5)), "5 с назад");
         assert_eq!(format_ago(Duration::from_secs(125)), "2 мин назад");
+        assert_eq!(plural_hops(1), "переход");
+        assert_eq!(plural_hops(3), "перехода");
+        assert_eq!(plural_hops(5), "переходов");
+        assert_eq!(plural_hops(11), "переходов");
+        assert_eq!(plural_hops(21), "переход");
     }
 }
