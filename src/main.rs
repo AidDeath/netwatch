@@ -23,7 +23,7 @@ struct Cli {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let config = match Config::load(&cli.config) {
+    let config = match Config::load_or_create(&cli.config) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("netwatch: {}", error);

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -80,6 +80,36 @@ struct RawTarget {
 }
 
 impl Config {
+    /// Загружает конфиг, а если файла ещё нет — создаёт пустой файл (0 байт)
+    /// и запускается со значениями по умолчанию и пустым списком целей.
+    pub fn load_or_create(path: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            Self::create_empty_file(path)?;
+        }
+        Self::load(path)
+    }
+
+    fn create_empty_file(path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() && !parent.exists() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("не удалось создать каталог {}: {}", parent.display(), e)
+                })?;
+            }
+        }
+
+        match OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(_) => Ok(()),
+            // Файл успели создать параллельно — это не ошибка.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+            Err(error) => Err(format!(
+                "не удалось создать конфиг {}: {}",
+                path.display(),
+                error
+            )),
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path).map_err(|e| {
             format!("не удалось прочитать конфиг {}: {}", path.display(), e)
@@ -107,10 +137,6 @@ impl Config {
         let history = raw.settings.history.unwrap_or(DEFAULT_HISTORY);
         if history == 0 {
             return Err("settings.history: должно быть не меньше 1".into());
-        }
-
-        if raw.targets.is_empty() {
-            return Err("не задано ни одной цели (добавьте [[targets]])".into());
         }
 
         let mut names = HashSet::new();
@@ -333,9 +359,58 @@ port = 443
     }
 
     #[test]
-    fn rejects_empty_targets() {
-        let err = Config::from_toml("[settings]\ninterval = \"1s\"\n").unwrap_err();
-        assert!(err.contains("ни одной цели"), "неожиданная ошибка: {err}");
+    fn accepts_empty_config_with_defaults() {
+        for text in ["", "   \n", "[settings]\ninterval = \"1s\"\n"] {
+            let config = Config::from_toml(text).unwrap();
+            assert!(config.targets.is_empty(), "текст: {text:?}");
+        }
+        let config = Config::from_toml("").unwrap();
+        assert_eq!(config.settings.interval, DEFAULT_INTERVAL);
+        assert_eq!(config.settings.timeout, DEFAULT_TIMEOUT);
+        assert_eq!(config.settings.history, DEFAULT_HISTORY);
+    }
+
+    #[test]
+    fn load_or_create_creates_empty_file_and_parent_dirs() {
+        let base = temp_config_path("create-dir").with_extension("");
+        let path = base.join("nested").join("config.toml");
+        assert!(!base.exists());
+
+        let config = Config::load_or_create(&path).unwrap();
+        assert!(path.exists());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        assert!(config.targets.is_empty());
+        assert_eq!(config.settings.interval, DEFAULT_INTERVAL);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn load_or_create_keeps_existing_file() {
+        let path = temp_config_path("keep");
+        let original = "[[targets]]\nname = \"a\"\nhost = \"127.0.0.1\"\n";
+        fs::write(&path, original).unwrap();
+
+        let config = Config::load_or_create(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(config.targets.len(), 1);
+        assert_eq!(config.targets[0].name, "a");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_or_create_reports_invalid_existing_file_without_overwrite() {
+        let path = temp_config_path("invalid");
+        let original = "not = [";
+        fs::write(&path, original).unwrap();
+
+        let err = Config::load_or_create(&path).unwrap_err();
+        assert!(err.contains("ошибка в конфиге"), "неожиданная ошибка: {err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

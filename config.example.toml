@@ -33,3 +33,7 @@ port = 443
 [[targets]]
 name = "Сервер центр РОО"
 host = "10.8.0.3"
+
+[[targets]]
+name = "Vkontakte"
+host = "vk.com"

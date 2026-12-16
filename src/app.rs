@@ -469,11 +469,17 @@ impl App {
                 }
             }
             KeyCode::Enter => {
-                self.overlay = Some(Overlay::Details);
-                self.ensure_route(self.selected, false);
+                if !self.targets.is_empty() {
+                    self.overlay = Some(Overlay::Details);
+                    self.ensure_route(self.selected, false);
+                }
             }
             KeyCode::Char('?') => self.overlay = Some(Overlay::Help),
-            KeyCode::Char('r') => self.monitor.check_now(self.selected),
+            KeyCode::Char('r') => {
+                if !self.targets.is_empty() {
+                    self.monitor.check_now(self.selected);
+                }
+            }
             KeyCode::Char('R') => self.monitor.check_all(),
             KeyCode::Char('p') | KeyCode::Char(' ') => self.toggle_pause(),
             _ => {}
@@ -981,6 +987,47 @@ mod tests {
             entry.result.as_ref().unwrap().destination.as_deref(),
             Some("1.1.1.1")
         );
+    }
+
+    #[test]
+    fn empty_app_ignores_details_and_check_keys() {
+        let mut app = App::new_for_test(config_with_targets(0, 10));
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.overlay, None);
+        assert!(app.routes.is_empty());
+        assert_eq!(app.handle_key(key(KeyCode::Char('r'))), Action::Continue);
+        assert_eq!(app.handle_key(key(KeyCode::Char('?'))), Action::Continue);
+        assert_eq!(app.overlay, Some(Overlay::Help));
+    }
+
+    #[test]
+    fn add_form_adds_first_target_to_empty_config_file() {
+        let path = temp_config_path("first");
+        std::fs::write(&path, "").unwrap();
+        let config = Config::from_toml("").unwrap();
+        let mut app = App::new_for_test_with_path(config, path.clone());
+        assert!(app.targets.is_empty());
+
+        app.handle_key(key(KeyCode::Char('a')));
+        type_text(&mut app, "Шлюз");
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "10.8.0.1");
+        app.handle_key(key(KeyCode::Enter));
+
+        assert!(app.add_form.is_none());
+        assert_eq!(app.targets.len(), 1);
+        assert_eq!(app.selected, 0);
+        assert_eq!(app.targets[0].target.name, "Шлюз");
+        assert_eq!(app.targets[0].target.host, "10.8.0.1");
+
+        let saved = Config::load(&path).unwrap();
+        assert_eq!(saved.targets.len(), 1);
+        assert_eq!(saved.targets[0].name, "Шлюз");
+        assert_eq!(saved.targets[0].host, "10.8.0.1");
+        assert_eq!(saved.targets[0].port, None);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("[[targets]]"));
+
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

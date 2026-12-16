@@ -113,6 +113,11 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_table(frame: &mut Frame, area: Rect, app: &App) {
+    if app.targets.is_empty() {
+        render_empty_table(frame, area);
+        return;
+    }
+
     // border 2 + highlight 2 + spacing 6 + fixed columns 22
     let remaining = area
         .width
@@ -173,6 +178,33 @@ fn render_table(frame: &mut Frame, area: Rect, app: &App) {
     };
     let mut state = TableState::new().with_selected(selected);
     frame.render_stateful_widget(table, area, &mut state);
+}
+
+fn render_empty_table(frame: &mut Frame, area: Rect) {
+    let block = Block::bordered()
+        .title(
+            Line::from(" Цели · 0 ")
+                .style(Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD)),
+        )
+        .border_style(Style::new().fg(Color::DarkGray));
+    let lines = vec![
+        Line::from(Span::styled(
+            "Целей пока нет",
+            Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
+        ))
+        .centered(),
+        Line::from(Span::styled(
+            "Нажмите a, чтобы добавить ресурс для мониторинга.",
+            Style::new().fg(Color::Gray),
+        ))
+        .centered(),
+        Line::from(Span::styled(
+            "или допишите [[targets]] в файл настроек и перезапустите.",
+            Style::new().fg(Color::Gray),
+        ))
+        .centered(),
+    ];
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn build_row<'a>(state: &TargetState, history_width: usize) -> Row<'a> {
@@ -255,6 +287,20 @@ fn history_line(state: &TargetState, width: usize) -> Line<'static> {
 
 fn render_details(frame: &mut Frame, area: Rect, app: &App) {
     let Some(state) = app.selected_state() else {
+        let block = Block::bordered()
+            .title(
+                Line::from(" Выбрано ")
+                    .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            )
+            .border_style(Style::new().fg(Color::DarkGray));
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "Нажмите a, чтобы добавить первую цель.",
+                Style::new().fg(Color::Gray),
+            )))
+            .block(block),
+            area,
+        );
         return;
     };
 
@@ -1168,6 +1214,20 @@ mod tests {
         assert!(output.contains("ожид."), "{output}");
         assert!(output.contains("Ожидание первой проверки"), "{output}");
         assert!(output.contains("помощь"), "{output}");
+    }
+
+    #[test]
+    fn renders_empty_targets_state() {
+        let config = Config {
+            settings: test_config().settings,
+            targets: vec![],
+        };
+        let mut app = App::new_for_test(config);
+        let output = render_to_string(&mut app, 100, 20);
+        assert!(output.contains("Цели · 0"), "{output}");
+        assert!(output.contains("Целей пока нет"), "{output}");
+        assert!(output.contains("Нажмите a"), "{output}");
+        assert!(output.contains("первую цель"), "{output}");
     }
 
     #[test]
