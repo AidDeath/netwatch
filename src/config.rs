@@ -1,9 +1,10 @@
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(5);
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -116,54 +117,15 @@ impl Config {
         let mut targets = Vec::with_capacity(raw.targets.len());
         for (index, raw_target) in raw.targets.into_iter().enumerate() {
             let pos = format!("targets[{}]", index + 1);
-            let name = raw_target.name.trim().to_string();
-            let host = raw_target.host.trim().to_string();
-
-            if name.is_empty() {
-                return Err(format!("{}: пустое имя (name)", pos));
-            }
-            if !names.insert(name.clone()) {
-                return Err(format!("{}: имя «{}» уже используется", pos, name));
-            }
-            if host.is_empty() {
-                return Err(format!("{} ({}): пустой host", pos, name));
-            }
-            if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            let target = validate_target(&raw_target.name, &raw_target.host, raw_target.port)
+                .map_err(|e| format!("{}: {}", pos, e))?;
+            if !names.insert(target.name.clone()) {
                 return Err(format!(
-                    "{} ({}): host не должен содержать пробелы или управляющие символы",
-                    pos, name
+                    "{}: имя «{}» уже используется",
+                    pos, target.name
                 ));
             }
-            if host.starts_with('-') {
-                return Err(format!(
-                    "{} ({}): host не может начинаться с «-»",
-                    pos, name
-                ));
-            }
-            if host.contains("://") || host.contains('/') {
-                return Err(format!(
-                    "{} ({}): укажите в host только имя или IP без схемы и пути",
-                    pos, name
-                ));
-            }
-            if host.contains('[') || host.contains(']') {
-                return Err(format!(
-                    "{} ({}): укажите IPv6-адрес без квадратных скобок",
-                    pos, name
-                ));
-            }
-            if raw_target.port == Some(0) {
-                return Err(format!(
-                    "{} ({}): port должен быть в диапазоне 1..65535",
-                    pos, name
-                ));
-            }
-
-            targets.push(Target {
-                name,
-                host,
-                port: raw_target.port,
-            });
+            targets.push(target);
         }
 
         Ok(Config {
@@ -175,6 +137,96 @@ impl Config {
             targets,
         })
     }
+}
+
+/// Проверяет и нормализует поля новой цели (обрезает пробелы по краям).
+pub fn validate_target(name: &str, host: &str, port: Option<u16>) -> Result<Target, String> {
+    let name = name.trim();
+    let host = host.trim();
+
+    if name.is_empty() {
+        return Err("пустое имя (name)".into());
+    }
+    if host.is_empty() {
+        return Err(format!("цель «{}»: пустой host", name));
+    }
+    if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!(
+            "цель «{}»: host не должен содержать пробелы или управляющие символы",
+            name
+        ));
+    }
+    if host.starts_with('-') {
+        return Err(format!("цель «{}»: host не может начинаться с «-»", name));
+    }
+    if host.contains("://") || host.contains('/') {
+        return Err(format!(
+            "цель «{}»: укажите в host только имя или IP без схемы и пути",
+            name
+        ));
+    }
+    if host.contains('[') || host.contains(']') {
+        return Err(format!(
+            "цель «{}»: укажите IPv6-адрес без квадратных скобок",
+            name
+        ));
+    }
+    if port == Some(0) {
+        return Err(format!(
+            "цель «{}»: port должен быть в диапазоне 1..65535",
+            name
+        ));
+    }
+
+    Ok(Target {
+        name: name.to_string(),
+        host: host.to_string(),
+        port,
+    })
+}
+
+#[derive(Serialize)]
+struct TargetFields<'a> {
+    name: &'a str,
+    host: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    port: Option<u16>,
+}
+
+/// Дописывает новую цель в конец файла настроек, сохраняя существующий текст
+/// и комментарии. Перед записью проверяет, что итоговый файл остаётся валидным.
+pub fn append_target_to_file(path: &Path, target: &Target) -> Result<(), String> {
+    let existing = fs::read_to_string(path)
+        .map_err(|e| format!("не удалось прочитать {}: {}", path.display(), e))?;
+
+    let fields = toml::to_string(&TargetFields {
+        name: &target.name,
+        host: &target.host,
+        port: target.port,
+    })
+    .map_err(|e| format!("не удалось сериализовать цель: {}", e))?;
+
+    let separator = if existing.is_empty() {
+        ""
+    } else if existing.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let block = format!("{}[[targets]]\n{}", separator, fields);
+    let combined = format!("{}{}", existing, block);
+
+    Config::from_toml(&combined)
+        .map_err(|e| format!("новый конфиг не прошёл проверку: {}", e))?;
+
+    let mut file = OpenOptions::new()
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("нет доступа на запись в {}: {}", path.display(), e))?;
+    file.write_all(block.as_bytes())
+        .and_then(|_| file.flush())
+        .map_err(|e| format!("не удалось записать {}: {}", path.display(), e))?;
+    Ok(())
 }
 
 /// Разбирает длительность вида `500ms`, `2s`, `1.5s`, `1m`.
@@ -356,5 +408,89 @@ port = 443
         )
         .unwrap_err();
         assert!(err.contains("history"), "неожиданная ошибка: {err}");
+    }
+
+    fn temp_config_path(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "netwatch-test-{}-{}-{}.toml",
+            tag,
+            std::process::id(),
+            nanos
+        ))
+    }
+
+    #[test]
+    fn validate_target_trims_and_checks_fields() {
+        let target = validate_target("  Веб  ", " example.com ", Some(443)).unwrap();
+        assert_eq!(
+            target,
+            Target {
+                name: "Веб".into(),
+                host: "example.com".into(),
+                port: Some(443),
+            }
+        );
+        assert!(validate_target("   ", "example.com", None).is_err());
+        assert!(validate_target("Имя", "  ", None).is_err());
+        assert!(validate_target("Имя", "http://example.com", None).is_err());
+        assert!(validate_target("Имя", "example.com", Some(0)).is_err());
+    }
+
+    #[test]
+    fn append_target_preserves_comments_and_roundtrips() {
+        let path = temp_config_path("append");
+        let original = "# комментарий\n[settings]\ninterval = \"3s\"\n\n[[targets]]\nname = \"Шлюз\"\nhost = \"192.168.1.1\" # шлюз";
+        fs::write(&path, original).unwrap();
+
+        let target = validate_target(r#" Кабель "A" \ B "#, " example.com ", Some(443)).unwrap();
+        append_target_to_file(&path, &target).unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(original), "исходный текст изменён: {text}");
+        assert!(text.contains("# комментарий"), "{text}");
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.settings.interval, Duration::from_secs(3));
+        assert_eq!(config.targets.len(), 2);
+        assert_eq!(config.targets[0].name, "Шлюз");
+        assert_eq!(config.targets[1], target);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn append_target_writes_into_empty_file() {
+        let path = temp_config_path("empty");
+        fs::write(&path, "").unwrap();
+        let target = validate_target("DNS", "1.1.1.1", Some(53)).unwrap();
+        append_target_to_file(&path, &target).unwrap();
+
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.targets, vec![target]);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn append_target_rejects_duplicate_without_changes() {
+        let path = temp_config_path("duplicate");
+        let original = "[[targets]]\nname = \"a\"\nhost = \"127.0.0.1\"\n";
+        fs::write(&path, original).unwrap();
+
+        let target = validate_target("a", "127.0.0.2", None).unwrap();
+        let err = append_target_to_file(&path, &target).unwrap_err();
+        assert!(err.contains("уже используется"), "неожиданная ошибка: {err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn append_target_reports_missing_file() {
+        let path = temp_config_path("missing");
+        let target = validate_target("a", "127.0.0.1", None).unwrap();
+        let err = append_target_to_file(&path, &target).unwrap_err();
+        assert!(err.contains("не удалось прочитать"), "неожиданная ошибка: {err}");
     }
 }

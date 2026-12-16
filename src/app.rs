@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -10,7 +11,7 @@ use ratatui::crossterm::event::{
 use signal_hook::consts::signal::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::flag;
 
-use crate::config::{Config, Settings, Target};
+use crate::config::{self, Config, Settings, Target};
 use crate::monitor::{Event as MonitorEvent, Monitor};
 use crate::probe::ProbeResult;
 use crate::ui;
@@ -157,34 +158,154 @@ pub enum Action {
     Quit,
 }
 
+/// Однострочное поле ввода с курсором (позиция курсора — в символах).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TextField {
+    pub value: String,
+    pub cursor: usize,
+}
+
+impl TextField {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn byte_index(&self, char_index: usize) -> usize {
+        self.value
+            .char_indices()
+            .nth(char_index)
+            .map(|(index, _)| index)
+            .unwrap_or(self.value.len())
+    }
+
+    fn char_len(&self) -> usize {
+        self.value.chars().count()
+    }
+
+    pub fn insert(&mut self, c: char) {
+        let index = self.byte_index(self.cursor);
+        self.value.insert(index, c);
+        self.cursor += 1;
+    }
+
+    pub fn backspace(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let end = self.byte_index(self.cursor);
+        let start = self.byte_index(self.cursor - 1);
+        self.value.replace_range(start..end, "");
+        self.cursor -= 1;
+    }
+
+    pub fn delete(&mut self) {
+        if self.cursor >= self.char_len() {
+            return;
+        }
+        let start = self.byte_index(self.cursor);
+        let end = self.byte_index(self.cursor + 1);
+        self.value.replace_range(start..end, "");
+    }
+
+    pub fn move_left(&mut self) {
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub fn move_right(&mut self) {
+        self.cursor = (self.cursor + 1).min(self.char_len());
+    }
+
+    pub fn move_home(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub fn move_end(&mut self) {
+        self.cursor = self.char_len();
+    }
+}
+
+/// Форма добавления новой цели, открытая поверх основного экрана.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddTargetForm {
+    pub name: TextField,
+    pub host: TextField,
+    pub port: TextField,
+    pub active: usize,
+    pub error: Option<String>,
+}
+
+impl AddTargetForm {
+    pub fn new() -> Self {
+        Self {
+            name: TextField::new(),
+            host: TextField::new(),
+            port: TextField::new(),
+            active: 0,
+            error: None,
+        }
+    }
+
+    fn active_field_mut(&mut self) -> &mut TextField {
+        match self.active {
+            0 => &mut self.name,
+            1 => &mut self.host,
+            _ => &mut self.port,
+        }
+    }
+
+    fn next_field(&mut self) {
+        self.active = (self.active + 1) % 3;
+        self.error = None;
+    }
+
+    fn previous_field(&mut self) {
+        self.active = (self.active + 2) % 3;
+        self.error = None;
+    }
+}
+
 pub struct App {
     pub settings: Settings,
     pub targets: Vec<TargetState>,
     pub selected: usize,
     pub paused: bool,
     pub overlay: Option<Overlay>,
+    pub add_form: Option<AddTargetForm>,
     pub started_at: Instant,
+    pub config_path: PathBuf,
     monitor: Monitor,
 }
 
 impl App {
-    pub fn new(config: Config) -> Result<Self, String> {
+    pub fn new(config: Config, config_path: PathBuf) -> Result<Self, String> {
         let monitor = Monitor::start(
             &config.targets,
             config.settings.interval,
             config.settings.timeout,
         )?;
-        Ok(Self::from_parts(config.settings, config.targets, monitor))
+        Ok(Self::from_parts(
+            config.settings,
+            config.targets,
+            config_path,
+            monitor,
+        ))
     }
 
-    fn from_parts(settings: Settings, targets: Vec<Target>, monitor: Monitor) -> Self {
+    fn from_parts(
+        settings: Settings,
+        targets: Vec<Target>,
+        config_path: PathBuf,
+        monitor: Monitor,
+    ) -> Self {
         Self {
             settings,
             targets: targets.into_iter().map(TargetState::new).collect(),
             selected: 0,
             paused: false,
             overlay: None,
+            add_form: None,
             started_at: Instant::now(),
+            config_path,
             monitor,
         }
     }
@@ -192,9 +313,14 @@ impl App {
     /// Приложение без фоновых потоков — для тестов отрисовки.
     #[cfg(test)]
     pub(crate) fn new_for_test(config: Config) -> Self {
+        Self::new_for_test_with_path(config, PathBuf::from("/nonexistent/netwatch-test.toml"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test_with_path(config: Config, config_path: PathBuf) -> Self {
         let monitor = Monitor::start(&[], config.settings.interval, config.settings.timeout)
             .expect("запуск пустого монитора");
-        Self::from_parts(config.settings, config.targets, monitor)
+        Self::from_parts(config.settings, config.targets, config_path, monitor)
     }
 
     pub fn selected_state(&self) -> Option<&TargetState> {
@@ -235,6 +361,11 @@ impl App {
             return Action::Quit;
         }
 
+        if self.add_form.is_some() {
+            self.handle_add_form_key(key);
+            return Action::Continue;
+        }
+
         if self.overlay.is_some() {
             if matches!(
                 key.code,
@@ -247,6 +378,7 @@ impl App {
 
         match key.code {
             KeyCode::Char('q') => return Action::Quit,
+            KeyCode::Char('a') => self.add_form = Some(AddTargetForm::new()),
             KeyCode::Up | KeyCode::Char('k') => self.select_previous(),
             KeyCode::Down | KeyCode::Char('j') => self.select_next(),
             KeyCode::Home | KeyCode::Char('g') => self.selected = 0,
@@ -291,16 +423,133 @@ impl App {
             self.monitor.resume();
         }
     }
+
+    fn handle_add_form_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {
+                self.add_form = None;
+                return;
+            }
+            KeyCode::Enter => {
+                self.submit_add_form();
+                return;
+            }
+            _ => {}
+        }
+
+        let Some(form) = self.add_form.as_mut() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Tab | KeyCode::Down => form.next_field(),
+            KeyCode::BackTab | KeyCode::Up => form.previous_field(),
+            KeyCode::Left => form.active_field_mut().move_left(),
+            KeyCode::Right => form.active_field_mut().move_right(),
+            KeyCode::Home => form.active_field_mut().move_home(),
+            KeyCode::End => form.active_field_mut().move_end(),
+            KeyCode::Backspace => {
+                form.active_field_mut().backspace();
+                form.error = None;
+            }
+            KeyCode::Delete => {
+                form.active_field_mut().delete();
+                form.error = None;
+            }
+            KeyCode::Char(c) => {
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    || key.modifiers.contains(KeyModifiers::ALT)
+                    || c.is_control()
+                {
+                    return;
+                }
+                if form.active == 2 {
+                    if c.is_ascii_digit() && form.port.value.chars().count() < 5 {
+                        form.port.insert(c);
+                        form.error = None;
+                    }
+                } else {
+                    form.active_field_mut().insert(c);
+                    form.error = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn submit_add_form(&mut self) {
+        let Some(form) = self.add_form.as_ref() else {
+            return;
+        };
+        let name = form.name.value.trim().to_string();
+        let host = form.host.value.trim().to_string();
+        let port_text = form.port.value.trim();
+        let port = if port_text.is_empty() {
+            None
+        } else {
+            match port_text.parse::<u16>() {
+                Ok(port) if port > 0 => Some(port),
+                _ => {
+                    self.set_form_error("порт должен быть числом от 1 до 65535".into());
+                    return;
+                }
+            }
+        };
+
+        let target = match config::validate_target(&name, &host, port) {
+            Ok(target) => target,
+            Err(error) => {
+                self.set_form_error(error);
+                return;
+            }
+        };
+
+        if self
+            .targets
+            .iter()
+            .any(|state| state.target.name == target.name)
+        {
+            self.set_form_error(format!("цель «{}» уже есть в списке", target.name));
+            return;
+        }
+
+        if let Err(error) = config::append_target_to_file(&self.config_path, &target) {
+            self.set_form_error(format!("не удалось сохранить: {}", error));
+            return;
+        }
+
+        if let Err(error) = self.monitor.add_target(
+            &target,
+            self.settings.interval,
+            self.settings.timeout,
+            self.paused,
+        ) {
+            self.set_form_error(format!(
+                "сохранено в файл, но не удалось запустить проверку: {}",
+                error
+            ));
+            return;
+        }
+
+        self.targets.push(TargetState::new(target));
+        self.selected = self.targets.len() - 1;
+        self.add_form = None;
+    }
+
+    fn set_form_error(&mut self, message: String) {
+        if let Some(form) = self.add_form.as_mut() {
+            form.error = Some(message);
+        }
+    }
 }
 
-pub fn run(config: Config) -> Result<(), String> {
+pub fn run(config: Config, config_path: PathBuf) -> Result<(), String> {
     let terminate = Arc::new(AtomicBool::new(false));
     for signal in [SIGINT, SIGTERM, SIGHUP] {
         flag::register(signal, Arc::clone(&terminate))
             .map_err(|e| format!("не удалось установить обработчик сигнала: {}", e))?;
     }
 
-    let mut app = App::new(config)?;
+    let mut app = App::new(config, config_path)?;
     let mut terminal = ratatui::try_init()
         .map_err(|e| format!("не удалось инициализировать терминал (нужен интерактивный TTY): {}", e))?;
     let result = event_loop(&mut terminal, &mut app, &terminate);
@@ -451,5 +700,170 @@ mod tests {
         assert!(app.paused);
         app.handle_key(key(KeyCode::Char(' ')));
         assert!(!app.paused);
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for ch in text.chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+    }
+
+    fn temp_config_path(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "netwatch-app-test-{}-{}-{}.toml",
+            tag,
+            std::process::id(),
+            nanos
+        ))
+    }
+
+    #[test]
+    fn text_field_editing() {
+        let mut field = TextField::new();
+        for ch in "Привет".chars() {
+            field.insert(ch);
+        }
+        assert_eq!(field.value, "Привет");
+        assert_eq!(field.cursor, 6);
+
+        field.move_home();
+        field.delete();
+        assert_eq!(field.value, "ривет");
+        assert_eq!(field.cursor, 0);
+
+        field.move_end();
+        field.backspace();
+        assert_eq!(field.value, "риве");
+        assert_eq!(field.cursor, 4);
+
+        field.move_left();
+        field.insert('X');
+        assert_eq!(field.value, "ривXе");
+        assert_eq!(field.cursor, 4);
+
+        field.move_right();
+        field.move_right();
+        assert_eq!(field.cursor, 5);
+        field.backspace();
+        assert_eq!(field.value, "ривX");
+        assert_eq!(field.cursor, 4);
+    }
+
+    #[test]
+    fn add_form_navigates_fields_and_accepts_input() {
+        let mut app = App::new_for_test(config_with_targets(1, 10));
+        app.handle_key(key(KeyCode::Char('a')));
+        assert_eq!(app.add_form, Some(AddTargetForm::new()));
+
+        type_text(&mut app, "Веб");
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "example.com");
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "44x3");
+        app.handle_key(key(KeyCode::BackTab));
+
+        let form = app.add_form.as_ref().unwrap();
+        assert_eq!(form.name.value, "Веб");
+        assert_eq!(form.host.value, "example.com");
+        assert_eq!(form.port.value, "443");
+        assert_eq!(form.active, 1);
+
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.add_form.is_none());
+        assert_eq!(app.targets.len(), 1);
+    }
+
+    #[test]
+    fn add_form_shows_validation_errors() {
+        let mut app = App::new_for_test(config_with_targets(1, 10));
+        app.handle_key(key(KeyCode::Char('a')));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(app
+            .add_form
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("пустое имя"));
+
+        // Дубликат имени из уже отслеживаемых целей (target-0).
+        type_text(&mut app, "target-0");
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "127.0.0.1");
+        app.handle_key(key(KeyCode::Enter));
+        let form = app.add_form.as_ref().unwrap();
+        assert!(form.error.as_deref().unwrap().contains("уже есть"));
+        assert_eq!(app.targets.len(), 1);
+    }
+
+    #[test]
+    fn add_form_saves_target_to_file_and_adds_row() {
+        let path = temp_config_path("add");
+        let contents = "[settings]\ninterval = \"5s\"\ntimeout = \"2s\"\nhistory = 10\n\n[[targets]]\nname = \"old\"\nhost = \"127.0.0.1\"\n";
+        std::fs::write(&path, contents).unwrap();
+        let config = Config::from_toml(contents).unwrap();
+        let mut app = App::new_for_test_with_path(config, path.clone());
+
+        assert_eq!(app.handle_key(key(KeyCode::Char('a'))), Action::Continue);
+        type_text(&mut app, "Новая цель");
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "127.0.0.1");
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "65536");
+        app.handle_key(key(KeyCode::Enter));
+        assert!(app
+            .add_form
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("65535"));
+        assert_eq!(app.targets.len(), 1);
+
+        for _ in 0..5 {
+            app.handle_key(key(KeyCode::Backspace));
+        }
+        app.handle_key(key(KeyCode::Enter));
+
+        assert!(app.add_form.is_none());
+        assert_eq!(app.targets.len(), 2);
+        assert_eq!(app.selected, 1);
+        assert_eq!(app.targets[1].target.name, "Новая цель");
+        assert_eq!(app.targets[1].target.host, "127.0.0.1");
+        assert_eq!(app.targets[1].target.port, None);
+
+        let saved = Config::load(&path).unwrap();
+        assert_eq!(saved.settings.history, 10);
+        assert_eq!(saved.targets.len(), 2);
+        assert_eq!(saved.targets[0].name, "old");
+        assert_eq!(saved.targets[1].name, "Новая цель");
+        assert_eq!(saved.targets[1].host, "127.0.0.1");
+        assert_eq!(saved.targets[1].port, None);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn add_form_reports_save_error_and_keeps_form() {
+        let mut app =
+            App::new_for_test_with_path(config_with_targets(1, 10), std::env::temp_dir());
+        app.handle_key(key(KeyCode::Char('a')));
+        type_text(&mut app, "Новая цель");
+        app.handle_key(key(KeyCode::Tab));
+        type_text(&mut app, "127.0.0.1");
+        app.handle_key(key(KeyCode::Enter));
+
+        let form = app.add_form.as_ref().expect("форма должна остаться открытой");
+        let error = form.error.as_deref().expect("нужна ошибка сохранения");
+        assert!(error.contains("не удалось сохранить"), "{error}");
+        assert_eq!(form.name.value, "Новая цель");
+        assert_eq!(form.host.value, "127.0.0.1");
+        assert_eq!(app.targets.len(), 1);
     }
 }

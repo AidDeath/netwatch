@@ -20,6 +20,7 @@ pub enum Event {
 /// Запускает по потоку на каждую цель и доставляет результаты в канал событий.
 pub struct Monitor {
     pub events: Receiver<Event>,
+    event_tx: Sender<Event>,
     workers: Vec<Sender<Command>>,
 }
 
@@ -35,7 +36,7 @@ impl Monitor {
             thread::Builder::new()
                 .name(format!("netwatch-{}", index))
                 .spawn(move || {
-                    worker_loop(index, target, interval, timeout, cmd_rx, event_tx);
+                    worker_loop(index, target, interval, timeout, false, cmd_rx, event_tx);
                 })
                 .map_err(|e| format!("не удалось запустить поток проверки: {}", e))?;
             workers.push(cmd_tx);
@@ -43,8 +44,32 @@ impl Monitor {
 
         Ok(Self {
             events: event_rx,
+            event_tx,
             workers,
         })
+    }
+
+    /// Запускает поток проверки для новой цели. Индекс цели равен её позиции
+    /// в списке воркеров (он же индекс в массиве целей приложения).
+    pub fn add_target(
+        &mut self,
+        target: &Target,
+        interval: Duration,
+        timeout: Duration,
+        paused: bool,
+    ) -> Result<usize, String> {
+        let index = self.workers.len();
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let target = target.clone();
+        let event_tx = self.event_tx.clone();
+        thread::Builder::new()
+            .name(format!("netwatch-{}", index))
+            .spawn(move || {
+                worker_loop(index, target, interval, timeout, paused, cmd_rx, event_tx);
+            })
+            .map_err(|e| format!("не удалось запустить поток проверки: {}", e))?;
+        self.workers.push(cmd_tx);
+        Ok(index)
     }
 
     pub fn check_now(&self, index: usize) {
@@ -77,10 +102,11 @@ fn worker_loop(
     target: Target,
     interval: Duration,
     timeout: Duration,
+    initial_paused: bool,
     cmd_rx: Receiver<Command>,
     event_tx: Sender<Event>,
 ) {
-    let mut paused = false;
+    let mut paused = initial_paused;
     let mut next_due = Instant::now();
 
     loop {

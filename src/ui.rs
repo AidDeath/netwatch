@@ -6,6 +6,7 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState};
+use unicode_width::UnicodeWidthChar;
 
 use crate::app::{App, Overlay, Sample, Status, TargetState};
 use crate::probe::format_timeout;
@@ -40,10 +41,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     render_details(frame, chunks[2], app);
     render_footer(frame, chunks[3], app);
 
-    match app.overlay {
-        Some(Overlay::Help) => render_help_overlay(frame, area),
-        Some(Overlay::Details) => render_details_overlay(frame, area, app),
-        None => {}
+    if app.add_form.is_some() {
+        render_add_overlay(frame, area, app);
+    } else {
+        match app.overlay {
+            Some(Overlay::Help) => render_help_overlay(frame, area),
+            Some(Overlay::Details) => render_details_overlay(frame, area, app),
+            None => {}
+        }
     }
 }
 
@@ -339,13 +344,13 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
-    let pause_label = if app.paused { "продолжить" } else { "пауза" };
+    let pause_label = if app.paused { "дальше" } else { "пауза" };
     let keys: [(&str, &str); 7] = [
         ("q", "выход"),
         ("↑↓", "выбор"),
         ("Enter", "детали"),
+        ("a", "добавить"),
         ("r", "проверить"),
-        ("R", "все"),
         ("p", pause_label),
         ("?", "помощь"),
     ];
@@ -372,11 +377,12 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
     let dim = Style::new().fg(Color::Gray);
     let key_style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
 
-    let bindings: [(&str, &str); 9] = [
+    let bindings: [(&str, &str); 10] = [
         ("q / Ctrl+C", "выход"),
         ("↑ ↓ / k j", "выбор цели"),
         ("Home / End", "первая / последняя цель"),
         ("Enter", "подробности выбранной цели"),
+        ("a", "добавить цель (сохранение в конфиг)"),
         ("r", "проверить выбранную цель сейчас"),
         ("R", "проверить все цели сейчас"),
         ("p / Space", "пауза / продолжить"),
@@ -405,6 +411,10 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
     )));
     lines.push(Line::from(Span::styled(
         "Конфиг: TOML, по умолчанию /etc/netwatch/config.toml.",
+        dim,
+    )));
+    lines.push(Line::from(Span::styled(
+        "Новая цель сразу дописывается в файл настроек.",
         dim,
     )));
 
@@ -618,6 +628,217 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
+fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
+    let Some(form) = app.add_form.as_ref() else {
+        return;
+    };
+
+    let width = 84u16.min(area.width.saturating_sub(4)).max(40);
+    let inner_width = width.saturating_sub(2) as usize;
+    // " " + метка (5) + " " + поле ввода + " "
+    let input_width = inner_width.saturating_sub(8);
+
+    let labels = ["Имя", "Хост", "Порт"];
+    let placeholders = [
+        "например, Веб-сервер",
+        "example.com или 1.1.1.1",
+        "(необязательно)",
+    ];
+    let fields = [&form.name, &form.host, &form.port];
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut active_cursor_column = 0u16;
+
+    for (index, label) in labels.iter().enumerate() {
+        let active = index == form.active;
+        let field = fields[index];
+        let label_style = if active {
+            Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(Color::Gray)
+        };
+
+        let (display, cursor_column, value_style) = if field.value.is_empty() && !active {
+            let placeholder = fit_text(placeholders[index], input_width);
+            let used = display_width(&placeholder);
+            let padded = format!(
+                "{}{}",
+                placeholder,
+                " ".repeat(input_width.saturating_sub(used))
+            );
+            (padded, 0u16, Style::new().fg(Color::Gray))
+        } else if active {
+            let (display, cursor_column) = visible_field(&field.value, field.cursor, input_width);
+            (
+                display,
+                cursor_column,
+                Style::new().fg(Color::White).bg(Color::DarkGray),
+            )
+        } else {
+            let (display, cursor_column) = visible_field(&field.value, field.cursor, input_width);
+            (display, cursor_column, Style::new().fg(Color::White))
+        };
+
+        if active {
+            active_cursor_column = cursor_column;
+        }
+
+        lines.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(format!("{:<5}", label), label_style),
+            Span::raw(" "),
+            Span::styled(display, value_style),
+            Span::raw(" "),
+        ]));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Без порта — ICMP ping, с портом — TCP connect.",
+        Style::new().fg(Color::Gray),
+    )));
+
+    match &form.error {
+        Some(error) => {
+            for line in wrap_text(&format!("Ошибка: {}", error), inner_width, 2) {
+                lines.push(Line::from(Span::styled(
+                    line,
+                    Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+                )));
+            }
+        }
+        None => lines.push(Line::from("")),
+    }
+
+    lines.push(Line::from(Span::styled(
+        "Tab/↑↓ — поле · Enter — сохранить · Esc — отмена",
+        Style::new().fg(Color::Gray),
+    )));
+
+    let height = (lines.len() as u16 + 2)
+        .min(area.height.saturating_sub(2))
+        .max(5);
+    let popup = centered_rect(area, width, height);
+    let block = Block::bordered()
+        .title(
+            Line::from(" Добавить цель ")
+                .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        )
+        .title_bottom(
+            Line::from(" сохраняется в файл настроек ")
+                .right_aligned()
+                .style(Style::new().fg(Color::Gray)),
+        )
+        .border_style(Style::new().fg(Color::Cyan));
+
+    let inner_height = popup.height.saturating_sub(2) as usize;
+    lines.truncate(inner_height);
+
+    frame.render_widget(Clear, popup);
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+
+    if inner_height > form.active {
+        let cursor_x = popup.x + 1 + 7 + active_cursor_column;
+        let cursor_y = popup.y + 1 + form.active as u16;
+        frame.set_cursor_position((cursor_x, cursor_y));
+    }
+}
+
+fn display_width(text: &str) -> usize {
+    text.chars().map(|ch| ch.width().unwrap_or(0)).sum()
+}
+
+fn fit_text(text: &str, width: usize) -> String {
+    let mut result = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let w = ch.width().unwrap_or(0);
+        if used + w > width {
+            break;
+        }
+        result.push(ch);
+        used += w;
+    }
+    result
+}
+
+/// Готовит содержимое поля ввода шириной `width` колонок с горизонтальной
+/// прокруткой, чтобы курсор всегда оставался видимым. Возвращает также
+/// колонку курсора внутри поля.
+fn visible_field(value: &str, cursor: usize, width: usize) -> (String, u16) {
+    if width == 0 {
+        return (String::new(), 0);
+    }
+    let chars: Vec<char> = value.chars().collect();
+    let cursor = cursor.min(chars.len());
+    let char_width = |ch: char| ch.width().unwrap_or(0);
+
+    let mut start = 0usize;
+    let mut cursor_col: usize = chars[..cursor].iter().map(|&ch| char_width(ch)).sum();
+    while cursor_col >= width && start < cursor {
+        cursor_col = cursor_col.saturating_sub(char_width(chars[start]));
+        start += 1;
+    }
+
+    let mut shown = String::new();
+    let mut used = 0usize;
+    for &ch in &chars[start..] {
+        let w = char_width(ch);
+        if used + w > width {
+            break;
+        }
+        shown.push(ch);
+        used += w;
+    }
+    if used < width {
+        shown.push_str(&" ".repeat(width - used));
+    }
+
+    (shown, cursor_col.min(width.saturating_sub(1)) as u16)
+}
+
+/// Переносит текст по ширине, не более `max_lines` строк; при обрезке
+/// добавляет многоточие в конец последней строки.
+fn wrap_text(text: &str, width: usize, max_lines: usize) -> Vec<String> {
+    if width == 0 || max_lines == 0 {
+        return Vec::new();
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut current_width = 0usize;
+    let mut truncated = false;
+
+    for ch in text.chars() {
+        if ch == '\n' || ch == '\r' {
+            continue;
+        }
+        let w = ch.width().unwrap_or(0);
+        if current_width + w > width {
+            lines.push(std::mem::take(&mut current));
+            current_width = 0;
+            if lines.len() >= max_lines {
+                truncated = true;
+                break;
+            }
+        }
+        current.push(ch);
+        current_width += w;
+    }
+
+    if truncated {
+        if let Some(last) = lines.last_mut() {
+            while !last.is_empty() && display_width(last) + 1 > width {
+                last.pop();
+            }
+            last.push('…');
+        }
+    } else if !current.is_empty() || lines.is_empty() {
+        lines.push(current);
+    }
+    lines.truncate(max_lines);
+    lines
+}
+
 fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
     let width = width.min(area.width);
     let height = height.min(area.height);
@@ -822,6 +1043,49 @@ mod tests {
         let mut app = App::new_for_test(test_config());
         let output = render_to_string(&mut app, 40, 8);
         assert!(output.contains("слишком мал"), "{output}");
+    }
+
+    #[test]
+    fn renders_add_form_overlay() {
+        let mut app = App::new_for_test(test_config());
+        let mut form = crate::app::AddTargetForm::new();
+        form.name.value = "Веб".into();
+        form.name.cursor = 3;
+        app.add_form = Some(form);
+
+        let output = render_to_string(&mut app, 100, 24);
+        assert!(output.contains("Добавить цель"), "{output}");
+        assert!(output.contains("Веб"), "{output}");
+        assert!(output.contains("example.com или 1.1.1.1"), "{output}");
+        assert!(output.contains("(необязательно)"), "{output}");
+        assert!(output.contains("Enter — сохранить"), "{output}");
+        assert!(output.contains("сохраняется в файл настроек"), "{output}");
+    }
+
+    #[test]
+    fn wraps_and_truncates_error_text() {
+        let lines = wrap_text(
+            "Ошибка: не удалось сохранить очень длинный текст ошибки в файл",
+            20,
+            2,
+        );
+        assert_eq!(lines.len(), 2);
+        assert!(display_width(&lines[0]) <= 20);
+        assert!(display_width(&lines[1]) <= 20);
+        assert!(lines[1].ends_with('…'), "{lines:?}");
+    }
+
+    #[test]
+    fn visible_field_scrolls_to_cursor() {
+        let (shown, col) = visible_field("abcdefghij", 10, 5);
+        assert_eq!(display_width(&shown), 5);
+        assert!(col < 5);
+        assert!(!shown.contains('a'), "{shown:?}");
+
+        let (shown, col) = visible_field("abc", 1, 10);
+        assert_eq!(col, 1);
+        assert_eq!(display_width(&shown), 10);
+        assert!(shown.starts_with("abc"));
     }
 
     #[test]

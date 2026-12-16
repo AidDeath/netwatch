@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         }
     };
 
-    match app::run(config) {
+    match app::run(config, cli.config) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("netwatch: {}", error);
