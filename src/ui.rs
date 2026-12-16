@@ -148,6 +148,13 @@ fn render_table(frame: &mut Frame, area: Rect, app: &App) {
         Cell::from("История"),
     ])
     .style(header_style);
+    // Отступ под шапкой добавляем, только когда в таблице достаточно места,
+    // чтобы на минимальной высоте терминала не пропадали строки целей.
+    let header = if area.height >= 8 {
+        header.bottom_margin(1)
+    } else {
+        header
+    };
 
     let rows: Vec<Row> = app
         .targets
@@ -237,6 +244,9 @@ fn build_row<'a>(state: &TargetState, history_width: usize) -> Row<'a> {
         Cell::new(Line::from(uptime_text).right_aligned()).style(uptime_style),
         Cell::new(history_line(state, history_width)),
     ])
+    // Пустая строка между целями, чтобы спарклайны соседних строк
+    // не сливались в один вертикальный график.
+    .bottom_margin(1)
 }
 
 fn history_line(state: &TargetState, width: usize) -> Line<'static> {
@@ -1252,6 +1262,40 @@ mod tests {
         assert!(output.contains("0.0%"), "{output}");
         assert!(output.contains('✕'), "{output}");
         assert!(output.contains('▁') || output.contains('█'), "{output}");
+    }
+
+    #[test]
+    fn renders_vertical_gap_between_targets() {
+        let mut app = App::new_for_test(test_config());
+        app.targets[0].apply(ProbeResult::up(Some(Duration::from_millis(5))), 20);
+        app.targets[1].apply(ProbeResult::up(Some(Duration::from_millis(10))), 20);
+
+        let output = render_to_string(&mut app, 100, 20);
+        let lines: Vec<&str> = output.lines().collect();
+        let first = lines
+            .iter()
+            .position(|line| line.contains("Шлюз"))
+            .expect("строка первой цели");
+        let second = lines
+            .iter()
+            .position(|line| line.contains("Веб"))
+            .expect("строка второй цели");
+        assert_eq!(
+            second,
+            first + 2,
+            "между строками целей должен быть ровно один пустой ряд:\n{output}"
+        );
+        let between = lines[first + 1].trim_matches(|c| c == '│' || c == ' ');
+        assert!(
+            between.is_empty(),
+            "ряд между целями не пустой: {:?}\n{output}",
+            lines[first + 1]
+        );
+        assert!(lines[first].contains('▁') || lines[first].contains('█'));
+        assert!(lines[second].contains('▁') || lines[second].contains('█'));
+
+        let small = render_to_string(&mut app, 76, 12);
+        assert!(small.contains("Шлюз"), "{small}");
     }
 
     #[test]
