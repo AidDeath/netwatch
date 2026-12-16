@@ -39,9 +39,9 @@ impl RouteResult {
     }
 }
 
-/// Строит маршрут до цели. Сначала пробует `tracepath` (работает без
-/// привилегий), затем `traceroute`. Выполняется в фоне: может занять
-/// несколько секунд.
+/// Строит маршрут до цели. Сначала пробует `traceroute` (у него есть
+/// таймаут на хоп и он работает поверх туннелей вроде tun0), затем
+/// `tracepath`. Выполняется в фоне: может занять несколько секунд.
 pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
     let dest_ip = match resolve_target(host, port.unwrap_or(0), DNS_TIMEOUT) {
         Ok(ip) => ip,
@@ -51,9 +51,19 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
     };
     let destination = dest_ip.to_string();
     let family = if dest_ip.is_ipv6() { "-6" } else { "-4" };
+    let deadline = Instant::now() + ROUTE_TIMEOUT;
     let mut last_error = None;
 
-    for tool in ["tracepath", "traceroute"] {
+    for tool in ["traceroute", "tracepath"] {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining < Duration::from_millis(500) {
+            last_error = Some(format!(
+                "не удалось построить маршрут за {} с",
+                ROUTE_TIMEOUT.as_secs()
+            ));
+            break;
+        }
+
         let mut args = vec![
             family.to_string(),
             "-n".to_string(),
@@ -70,7 +80,7 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
         }
         args.push(destination.clone());
 
-        match run_command(tool, &args, ROUTE_TIMEOUT) {
+        match run_command(tool, &args, remaining) {
             Err(RunError::NotFound) => {
                 last_error = Some(format!("{} не найден", tool));
             }
@@ -82,10 +92,10 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
                     "traceroute" => parse_traceroute(&output.stdout),
                     _ => parse_tracepath(&output.stdout),
                 };
-                if !hops.is_empty() || output.timed_out {
+                if !hops.is_empty() {
                     let error = output.timed_out.then(|| {
                         format!(
-                            "построение маршрута прервано по таймауту ({} с)",
+                            "построение маршрута прервано по таймауту ({} с); вывод может быть неполным",
                             ROUTE_TIMEOUT.as_secs()
                         )
                     });
@@ -96,7 +106,15 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
                         error,
                     };
                 }
-                last_error = Some(describe_failure(tool, &output));
+                if output.timed_out {
+                    last_error = Some(format!(
+                        "{}: превышено время ожидания ({} с)",
+                        tool,
+                        remaining.as_secs().max(1)
+                    ));
+                } else {
+                    last_error = Some(describe_failure(tool, &output));
+                }
             }
         }
     }
@@ -106,7 +124,7 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
         hops: Vec::new(),
         tool: None,
         error: last_error.or_else(|| {
-            Some("маршрут не построен: установите iputils-tracepath или traceroute".into())
+            Some("маршрут не построен: установите traceroute или iputils-tracepath".into())
         }),
     }
 }
@@ -437,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "требует tracepath или traceroute"]
+    #[ignore = "требует traceroute или tracepath"]
     fn lookup_localhost_works() {
         let result = lookup("127.0.0.1", None);
         assert!(result.error.is_none(), "ошибка: {:?}", result.error);

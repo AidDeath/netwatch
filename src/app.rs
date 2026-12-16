@@ -1001,7 +1001,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "требует tracepath или traceroute"]
+    #[ignore = "требует traceroute или tracepath"]
     fn route_lookup_completes_for_localhost() {
         let mut app = App::new_for_test(config_with_targets(1, 10));
         app.handle_key(key(KeyCode::Enter));

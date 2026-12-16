@@ -27,7 +27,7 @@ copyright = "2026, aiddeath"
 license-file = ["LICENSE", "4"]
 section = "net"
 priority = "optional"
-depends = "$auto, iputils-ping, iputils-tracepath | traceroute"
+depends = "$auto, iputils-ping, traceroute | iputils-tracepath"
 extended-description = "Консольный монитор доступности сетевых ресурсов с TUI. Проверяет хосты по ICMP ping (если порт не указан) или TCP connect (если порт указан); в подробностях показывает маршрут до цели."
 assets = [
     ["target/release/netwatch", "usr/bin/", "755"],

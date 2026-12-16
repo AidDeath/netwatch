@@ -702,7 +702,7 @@ fn build_route_lines(app: &App, index: usize, width: usize) -> Vec<Line<'static>
         if loading {
             lines.push(Line::from(Span::styled("определяется…", dim)));
             lines.push(Line::from(Span::styled(
-                "tracepath / traceroute в фоне",
+                "traceroute / tracepath в фоне",
                 dim,
             )));
         } else {
