@@ -1,0 +1,39 @@
+[package]
+name = "netwatch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "TUI-монитор доступности сетевых ресурсов"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+ratatui = "0.30"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+signal-hook = "0.3"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
+
+[package.metadata.deb]
+maintainer = "aiddeath"
+copyright = "2026, aiddeath"
+license-file = ["LICENSE", "4"]
+section = "net"
+priority = "optional"
+depends = "$auto, iputils-ping"
+extended-description = "Консольный монитор доступности сетевых ресурсов с TUI. Проверяет хосты по ICMP ping (если порт не указан) или TCP connect (если порт указан)."
+assets = [
+    ["target/release/netwatch", "usr/bin/", "755"],
+    ["config.example.toml", "etc/netwatch/config.toml", "644"],
+    ["README.md", "usr/share/doc/netwatch/README.md", "644"],
+    ["netwatch.1", "usr/share/man/man1/netwatch.1", "644"],
+    ["completions/netwatch.bash", "usr/share/bash-completion/completions/netwatch", "644"],
+    ["completions/_netwatch", "usr/share/zsh/vendor-completions/_netwatch", "644"],
+    ["completions/netwatch.fish", "usr/share/fish/vendor_completions.d/netwatch.fish", "644"],
+]

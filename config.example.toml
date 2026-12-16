@@ -1,0 +1,31 @@
+# Конфигурация netwatch.
+# Путь по умолчанию: /etc/netwatch/config.toml (переопределяется флагом --config).
+
+[settings]
+# Период опроса целей. Поддерживаются единицы ms, s, m.
+interval = "5s"
+# Таймаут одной проверки.
+timeout = "2s"
+# Сколько последних проверок хранить на цель (для uptime и графика).
+history = 60
+
+# Цель без port проверяется через ICMP ping.
+[[targets]]
+name = "localhost"
+host = "127.0.0.1"
+
+# Цель с port проверяется через TCP connect.
+[[targets]]
+name = "Веб-сервер"
+host = "example.com"
+port = 443
+
+# Другие примеры:
+# [[targets]]
+# name = "Шлюз"
+# host = "192.168.1.1"
+#
+# [[targets]]
+# name = "DNS"
+# host = "1.1.1.1"
+# port = 53

@@ -1,0 +1,10 @@
+#compdef netwatch
+
+_netwatch() {
+    _arguments \
+        '(-c --config)'{-c,--config}'[путь к файлу конфигурации]:file:_files' \
+        '(-h --help)'{-h,--help}'[показать справку]' \
+        '(-V --version)'{-V,--version}'[показать версию]'
+}
+
+_netwatch "$@"
