@@ -10,13 +10,12 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(5);
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 pub const DEFAULT_HISTORY: usize = 60;
-/// Старый системный путь: используется только для однократной миграции
-/// существующего конфига в домашний каталог пользователя.
+/// Legacy system path: used only for one-time migration of an existing
+/// config into the user home directory.
 const LEGACY_CONFIG_PATH: &str = "/etc/netwatch/config.toml";
 
-/// Путь к пользовательскому конфигу по умолчанию:
-/// `$XDG_CONFIG_HOME/netwatch/config.toml` (если переменная задана и
-/// абсолютна), иначе `$HOME/.config/netwatch/config.toml`.
+/// Default user config path: `$XDG_CONFIG_HOME/netwatch/config.toml` when the
+/// variable is set and absolute, otherwise `$HOME/.config/netwatch/config.toml`.
 pub fn default_config_path() -> Result<PathBuf, String> {
     let xdg = std::env::var_os("XDG_CONFIG_HOME");
     let home = std::env::var_os("HOME");
@@ -38,12 +37,12 @@ fn default_config_path_from(xdg: Option<&OsStr>, home: Option<&OsStr>) -> Result
                 .join("config.toml"));
         }
     }
-    Err("не удалось определить каталог настроек пользователя \
-         (HOME и XDG_CONFIG_HOME не заданы); укажите путь через --config"
+    Err("could not determine the user config directory \
+         (HOME and XDG_CONFIG_HOME are not set); specify a path with --config"
         .into())
 }
 
-/// Возвращает путь к конфигу: явный `--config` или пользовательский по умолчанию.
+/// Returns the config path: explicit `--config` or the user default.
 pub fn resolve_config_path(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     match explicit {
         Some(path) => Ok(path),
@@ -74,12 +73,12 @@ pub struct Target {
 }
 
 impl Target {
-    /// Тип проверки для отображения в интерфейсе.
+    /// Check type for display in the interface.
     pub fn check_kind(&self) -> &'static str {
         if self.port.is_some() { "TCP" } else { "ICMP" }
     }
 
-    /// Адрес цели в виде, удобном для отображения (IPv6 в скобках).
+    /// Target address for display (IPv6 in brackets).
     pub fn address(&self) -> String {
         match self.port {
             None => self.host.clone(),
@@ -120,9 +119,9 @@ struct RawTarget {
 }
 
 impl Config {
-    /// Загружает конфиг по умолчанию, а если пользовательского файла ещё нет —
-    /// при наличии валидного старого `/etc/netwatch/config.toml` копирует его
-    /// в домашний каталог, иначе создаёт пустой файл (0 байт).
+    /// Loads the default user config. If it does not exist yet, copies a valid
+    /// legacy `/etc/netwatch/config.toml` when present; otherwise creates an
+    /// empty file (0 bytes).
     pub fn load_or_create_default(path: &Path) -> Result<Self, String> {
         Self::load_or_create_with_legacy(path, Path::new(LEGACY_CONFIG_PATH))
     }
@@ -148,22 +147,22 @@ impl Config {
                 file.write_all(text.as_bytes())
                     .and_then(|_| file.flush())
                     .map_err(|e| {
-                        format!("не удалось записать конфиг {}: {}", path.display(), e)
+                        format!("failed to write config {}: {}", path.display(), e)
                     })?;
                 Ok(())
             }
-            // Пользовательский файл уже создан — не трогаем его.
+            // The user config already exists; leave it untouched.
             Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
             Err(error) => Err(format!(
-                "не удалось создать конфиг {}: {}",
+                "failed to create config {}: {}",
                 path.display(),
                 error
             )),
         }
     }
 
-    /// Загружает конфиг, а если файла ещё нет — создаёт пустой файл (0 байт)
-    /// и запускается со значениями по умолчанию и пустым списком целей.
+    /// Loads the config; if the file does not exist, creates an empty file
+    /// (0 bytes) and starts with default settings and an empty target list.
     pub fn load_or_create(path: &Path) -> Result<Self, String> {
         if !path.exists() {
             Self::create_empty_file(path)?;
@@ -175,7 +174,7 @@ impl Config {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() && !parent.exists() {
                 fs::create_dir_all(parent).map_err(|e| {
-                    format!("не удалось создать каталог {}: {}", parent.display(), e)
+                    format!("failed to create directory {}: {}", parent.display(), e)
                 })?;
             }
         }
@@ -187,10 +186,10 @@ impl Config {
 
         match OpenOptions::new().write(true).create_new(true).open(path) {
             Ok(_) => Ok(()),
-            // Файл успели создать параллельно — это не ошибка.
+            // The file was created concurrently; this is not an error.
             Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
             Err(error) => Err(format!(
-                "не удалось создать конфиг {}: {}",
+                "failed to create config {}: {}",
                 path.display(),
                 error
             )),
@@ -199,10 +198,10 @@ impl Config {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path).map_err(|e| {
-            format!("не удалось прочитать конфиг {}: {}", path.display(), e)
+            format!("failed to read config {}: {}", path.display(), e)
         })?;
         Self::from_toml(&text)
-            .map_err(|e| format!("ошибка в конфиге {}: {}", path.display(), e))
+            .map_err(|e| format!("config error in {}: {}", path.display(), e))
     }
 
     pub fn from_toml(text: &str) -> Result<Self, String> {
@@ -223,7 +222,7 @@ impl Config {
         };
         let history = raw.settings.history.unwrap_or(DEFAULT_HISTORY);
         if history == 0 {
-            return Err("settings.history: должно быть не меньше 1".into());
+            return Err("settings.history: must be at least 1".into());
         }
 
         let mut names = HashSet::new();
@@ -234,7 +233,7 @@ impl Config {
                 .map_err(|e| format!("{}: {}", pos, e))?;
             if !names.insert(target.name.clone()) {
                 return Err(format!(
-                    "{}: имя «{}» уже используется",
+                    "{}: target name \"{}\" is already used",
                     pos, target.name
                 ));
             }
@@ -252,41 +251,41 @@ impl Config {
     }
 }
 
-/// Проверяет и нормализует поля новой цели (обрезает пробелы по краям).
+/// Validates and normalizes new target fields (trims surrounding whitespace).
 pub fn validate_target(name: &str, host: &str, port: Option<u16>) -> Result<Target, String> {
     let name = name.trim();
     let host = host.trim();
 
     if name.is_empty() {
-        return Err("пустое имя (name)".into());
+        return Err("target name is empty (name)".into());
     }
     if host.is_empty() {
-        return Err(format!("цель «{}»: пустой host", name));
+        return Err(format!("target \"{}\": host is empty", name));
     }
     if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(format!(
-            "цель «{}»: host не должен содержать пробелы или управляющие символы",
+            "target \"{}\": host must not contain spaces or control characters",
             name
         ));
     }
     if host.starts_with('-') {
-        return Err(format!("цель «{}»: host не может начинаться с «-»", name));
+        return Err(format!("target \"{}\": host must not start with '-'", name));
     }
     if host.contains("://") || host.contains('/') {
         return Err(format!(
-            "цель «{}»: укажите в host только имя или IP без схемы и пути",
+            "target \"{}\": host must be a name or IP without scheme or path",
             name
         ));
     }
     if host.contains('[') || host.contains(']') {
         return Err(format!(
-            "цель «{}»: укажите IPv6-адрес без квадратных скобок",
+            "target \"{}\": specify an IPv6 address without square brackets",
             name
         ));
     }
     if port == Some(0) {
         return Err(format!(
-            "цель «{}»: port должен быть в диапазоне 1..65535",
+            "target \"{}\": port must be in range 1..65535",
             name
         ));
     }
@@ -306,18 +305,18 @@ struct TargetFields<'a> {
     port: Option<u16>,
 }
 
-/// Дописывает новую цель в конец файла настроек, сохраняя существующий текст
-/// и комментарии. Перед записью проверяет, что итоговый файл остаётся валидным.
+/// Appends a new target to the end of the config file while preserving the
+/// existing text and comments. Validates the resulting file before writing.
 pub fn append_target_to_file(path: &Path, target: &Target) -> Result<(), String> {
     let existing = fs::read_to_string(path)
-        .map_err(|e| format!("не удалось прочитать {}: {}", path.display(), e))?;
+        .map_err(|e| format!("failed to read {}: {}", path.display(), e))?;
 
     let fields = toml::to_string(&TargetFields {
         name: &target.name,
         host: &target.host,
         port: target.port,
     })
-    .map_err(|e| format!("не удалось сериализовать цель: {}", e))?;
+    .map_err(|e| format!("failed to serialize target: {}", e))?;
 
     let separator = if existing.is_empty() {
         ""
@@ -330,38 +329,38 @@ pub fn append_target_to_file(path: &Path, target: &Target) -> Result<(), String>
     let combined = format!("{}{}", existing, block);
 
     Config::from_toml(&combined)
-        .map_err(|e| format!("новый конфиг не прошёл проверку: {}", e))?;
+        .map_err(|e| format!("new config failed validation: {}", e))?;
 
     let mut file = OpenOptions::new()
         .append(true)
         .open(path)
-        .map_err(|e| format!("нет доступа на запись в {}: {}", path.display(), e))?;
+        .map_err(|e| format!("no write access to {}: {}", path.display(), e))?;
     file.write_all(block.as_bytes())
         .and_then(|_| file.flush())
-        .map_err(|e| format!("не удалось записать {}: {}", path.display(), e))?;
+        .map_err(|e| format!("failed to write {}: {}", path.display(), e))?;
     Ok(())
 }
 
-/// Разбирает длительность вида `500ms`, `2s`, `1.5s`, `1m`.
+/// Parses a duration such as `500ms`, `2s`, `1.5s`, `1m`.
 pub fn parse_duration(input: &str) -> Result<Duration, String> {
     let text = input.trim();
     if text.is_empty() {
-        return Err("пустая длительность".into());
+        return Err("empty duration".into());
     }
-    let hint = "примеры: 500ms, 2s, 1.5s, 1m";
+    let hint = "examples: 500ms, 2s, 1.5s, 1m";
 
     let Some(split_at) = text.find(|c: char| !(c.is_ascii_digit() || c == '.')) else {
-        return Err(format!("не удалось разобрать длительность «{}» ({})", text, hint));
+        return Err(format!("failed to parse duration \"{}\" ({})", text, hint));
     };
     let (number, unit) = text.split_at(split_at);
     if number.is_empty() {
-        return Err(format!("не удалось разобрать длительность «{}» ({})", text, hint));
+        return Err(format!("failed to parse duration \"{}\" ({})", text, hint));
     }
     let value: f64 = number
         .parse()
-        .map_err(|_| format!("не удалось разобрать длительность «{}» ({})", text, hint))?;
+        .map_err(|_| format!("failed to parse duration \"{}\" ({})", text, hint))?;
     if !value.is_finite() || value <= 0.0 {
-        return Err("длительность должна быть больше нуля".into());
+        return Err("duration must be greater than zero".into());
     }
 
     let millis = match unit {
@@ -370,21 +369,21 @@ pub fn parse_duration(input: &str) -> Result<Duration, String> {
         "m" => value * 60_000.0,
         _ => {
             return Err(format!(
-                "неизвестная единица «{}» в «{}» (используйте ms, s или m)",
+                "unknown unit \"{}\" in \"{}\" (use ms, s or m)",
                 unit, text
             ));
         }
     };
 
     if millis < 1.0 {
-        return Err("минимальная длительность — 1ms".into());
+        return Err("minimum duration is 1ms".into());
     }
     if millis > MAX_DURATION_MS {
-        return Err("максимальная длительность — 24h".into());
+        return Err("maximum duration is 24h".into());
     }
 
     Duration::try_from_secs_f64(millis / 1000.0)
-        .map_err(|_| format!("некорректная длительность «{}»", text))
+        .map_err(|_| format!("invalid duration \"{}\"", text))
 }
 
 #[cfg(test)]
@@ -398,11 +397,11 @@ timeout = "1.5s"
 history = 10
 
 [[targets]]
-name = " Шлюз "
+name = " Gateway "
 host = " 192.168.1.1 "
 
 [[targets]]
-name = "Веб"
+name = "Web"
 host = "example.com"
 port = 443
 "#;
@@ -414,7 +413,7 @@ port = 443
         assert_eq!(config.settings.timeout, Duration::from_millis(1500));
         assert_eq!(config.settings.history, 10);
         assert_eq!(config.targets.len(), 2);
-        assert_eq!(config.targets[0].name, "Шлюз");
+        assert_eq!(config.targets[0].name, "Gateway");
         assert_eq!(config.targets[0].host, "192.168.1.1");
         assert_eq!(config.targets[0].port, None);
         assert_eq!(config.targets[0].check_kind(), "ICMP");
@@ -436,20 +435,20 @@ port = 443
             "[[targets]]\nname = \"a\"\nhost = \"127.0.0.1\"\nportt = 80\n",
         )
         .unwrap_err();
-        assert!(err.contains("portt"), "неожиданная ошибка: {err}");
+        assert!(err.contains("portt"), "unexpected error: {err}");
 
         let err = Config::from_toml(
             "foo = 1\n[[targets]]\nname = \"a\"\nhost = \"127.0.0.1\"\n",
         )
         .unwrap_err();
-        assert!(err.contains("foo"), "неожиданная ошибка: {err}");
+        assert!(err.contains("foo"), "unexpected error: {err}");
     }
 
     #[test]
     fn accepts_empty_config_with_defaults() {
         for text in ["", "   \n", "[settings]\ninterval = \"1s\"\n"] {
             let config = Config::from_toml(text).unwrap();
-            assert!(config.targets.is_empty(), "текст: {text:?}");
+            assert!(config.targets.is_empty(), "text: {text:?}");
         }
         let config = Config::from_toml("").unwrap();
         assert_eq!(config.settings.interval, DEFAULT_INTERVAL);
@@ -494,7 +493,7 @@ port = 443
         fs::write(&path, original).unwrap();
 
         let err = Config::load_or_create(&path).unwrap_err();
-        assert!(err.contains("ошибка в конфиге"), "неожиданная ошибка: {err}");
+        assert!(err.contains("config error"), "unexpected error: {err}");
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
 
         let _ = fs::remove_file(&path);
@@ -506,7 +505,7 @@ port = 443
             "[[targets]]\nname = \"a\"\nhost = \"127.0.0.1\"\n[[targets]]\nname = \"a\"\nhost = \"127.0.0.2\"\n",
         )
         .unwrap_err();
-        assert!(err.contains("уже используется"), "неожиданная ошибка: {err}");
+        assert!(err.contains("already used"), "unexpected error: {err}");
     }
 
     #[test]
@@ -515,27 +514,27 @@ port = 443
             "[[targets]]\nname = \"a\"\nhost = \"127.0.0.1\"\nport = 0\n",
         )
         .unwrap_err();
-        assert!(err.contains("port"), "неожиданная ошибка: {err}");
+        assert!(err.contains("port"), "unexpected error: {err}");
     }
 
     #[test]
     fn rejects_bad_host() {
         for host in ["-bad", "http://example.com", "a b", "[::1]"] {
             let text = format!("[[targets]]\nname = \"a\"\nhost = \"{}\"\n", host);
-            assert!(Config::from_toml(&text).is_err(), "host {host:?} должен быть отклонён");
+            assert!(Config::from_toml(&text).is_err(), "host {host:?} must be rejected");
         }
     }
 
     #[test]
     fn rejects_bad_durations() {
         for value in ["", "abc", "0s", "-1s", "5h", "0.1ms", "2", "1.2.3s"] {
-            assert!(parse_duration(value).is_err(), "{value:?} должен быть отклонён");
+            assert!(parse_duration(value).is_err(), "{value:?} must be rejected");
         }
         let err = Config::from_toml(
             "settings = { interval = \"0s\" }\n[[targets]]\nname = \"a\"\nhost = \"127.0.0.1\"\n",
         )
         .unwrap_err();
-        assert!(err.contains("settings.interval"), "неожиданная ошибка: {err}");
+        assert!(err.contains("settings.interval"), "unexpected error: {err}");
     }
 
     #[test]
@@ -569,7 +568,7 @@ port = 443
             "[settings]\nhistory = 0\n[[targets]]\nname = \"a\"\nhost = \"127.0.0.1\"\n",
         )
         .unwrap_err();
-        assert!(err.contains("history"), "неожиданная ошибка: {err}");
+        assert!(err.contains("history"), "unexpected error: {err}");
     }
 
     fn temp_config_path(tag: &str) -> std::path::PathBuf {
@@ -587,37 +586,37 @@ port = 443
 
     #[test]
     fn validate_target_trims_and_checks_fields() {
-        let target = validate_target("  Веб  ", " example.com ", Some(443)).unwrap();
+        let target = validate_target("  Web  ", " example.com ", Some(443)).unwrap();
         assert_eq!(
             target,
             Target {
-                name: "Веб".into(),
+                name: "Web".into(),
                 host: "example.com".into(),
                 port: Some(443),
             }
         );
         assert!(validate_target("   ", "example.com", None).is_err());
-        assert!(validate_target("Имя", "  ", None).is_err());
-        assert!(validate_target("Имя", "http://example.com", None).is_err());
-        assert!(validate_target("Имя", "example.com", Some(0)).is_err());
+        assert!(validate_target("Name", "  ", None).is_err());
+        assert!(validate_target("Name", "http://example.com", None).is_err());
+        assert!(validate_target("Name", "example.com", Some(0)).is_err());
     }
 
     #[test]
     fn append_target_preserves_comments_and_roundtrips() {
         let path = temp_config_path("append");
-        let original = "# комментарий\n[settings]\ninterval = \"3s\"\n\n[[targets]]\nname = \"Шлюз\"\nhost = \"192.168.1.1\" # шлюз";
+        let original = "# comment\n[settings]\ninterval = \"3s\"\n\n[[targets]]\nname = \"Gateway\"\nhost = \"192.168.1.1\" # gateway";
         fs::write(&path, original).unwrap();
 
-        let target = validate_target(r#" Кабель "A" \ B "#, " example.com ", Some(443)).unwrap();
+        let target = validate_target(r#" Cable "A" \ B "#, " example.com ", Some(443)).unwrap();
         append_target_to_file(&path, &target).unwrap();
 
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with(original), "исходный текст изменён: {text}");
-        assert!(text.contains("# комментарий"), "{text}");
+        assert!(text.starts_with(original), "original text was modified: {text}");
+        assert!(text.contains("# comment"), "{text}");
         let config = Config::load(&path).unwrap();
         assert_eq!(config.settings.interval, Duration::from_secs(3));
         assert_eq!(config.targets.len(), 2);
-        assert_eq!(config.targets[0].name, "Шлюз");
+        assert_eq!(config.targets[0].name, "Gateway");
         assert_eq!(config.targets[1], target);
 
         let _ = fs::remove_file(&path);
@@ -643,7 +642,7 @@ port = 443
 
         let target = validate_target("a", "127.0.0.2", None).unwrap();
         let err = append_target_to_file(&path, &target).unwrap_err();
-        assert!(err.contains("уже используется"), "неожиданная ошибка: {err}");
+        assert!(err.contains("already used"), "unexpected error: {err}");
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         let _ = fs::remove_file(&path);
     }
@@ -653,7 +652,7 @@ port = 443
         let path = temp_config_path("missing");
         let target = validate_target("a", "127.0.0.1", None).unwrap();
         let err = append_target_to_file(&path, &target).unwrap_err();
-        assert!(err.contains("не удалось прочитать"), "неожиданная ошибка: {err}");
+        assert!(err.contains("failed to read"), "unexpected error: {err}");
     }
 
     #[test]
@@ -678,7 +677,7 @@ port = 443
             PathBuf::from("/home/user/.config/netwatch/config.toml")
         );
         let err = default_config_path_from(None, None).unwrap_err();
-        assert!(err.contains("--config"), "неожиданная ошибка: {err}");
+        assert!(err.contains("--config"), "unexpected error: {err}");
     }
 
     #[test]

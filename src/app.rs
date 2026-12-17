@@ -98,7 +98,7 @@ impl TargetState {
         self.history.back()
     }
 
-    /// Uptime в процентах по хранимому окну истории.
+    /// Uptime percentage over the retained history window.
     pub fn uptime_percent(&self) -> Option<f64> {
         let total = self.history.len();
         if total == 0 {
@@ -108,7 +108,7 @@ impl TargetState {
         Some(ok as f64 / total as f64 * 100.0)
     }
 
-    /// Uptime в процентах за всё время работы.
+    /// Uptime percentage since startup.
     pub fn total_uptime_percent(&self) -> Option<f64> {
         if self.total_checks == 0 {
             return None;
@@ -160,7 +160,7 @@ pub enum Action {
     Quit,
 }
 
-/// Однострочное поле ввода с курсором (позиция курсора — в символах).
+/// Single-line text input with a cursor (cursor position is in characters).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TextField {
     pub value: String,
@@ -226,7 +226,7 @@ impl TextField {
     }
 }
 
-/// Форма добавления новой цели, открытая поверх основного экрана.
+/// Form for adding a new target, shown over the main screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddTargetForm {
     pub name: TextField,
@@ -341,7 +341,7 @@ impl App {
         }
     }
 
-    /// Приложение без фоновых потоков — для тестов отрисовки.
+    /// App without background threads, for rendering tests.
     #[cfg(test)]
     pub(crate) fn new_for_test(config: Config) -> Self {
         Self::new_for_test_with_path(config, PathBuf::from("/nonexistent/netwatch-test.toml"))
@@ -350,7 +350,7 @@ impl App {
     #[cfg(test)]
     pub(crate) fn new_for_test_with_path(config: Config, config_path: PathBuf) -> Self {
         let monitor = Monitor::start(&[], config.settings.interval, config.settings.timeout)
-            .expect("запуск пустого монитора");
+            .expect("starting an empty monitor");
         Self::from_parts(config.settings, config.targets, config_path, monitor)
     }
 
@@ -358,7 +358,7 @@ impl App {
         self.targets.get(self.selected)
     }
 
-    /// Количество целей: (up, down, pending).
+    /// Number of targets: (up, down, pending).
     pub fn counts(&self) -> (usize, usize, usize) {
         let mut up = 0;
         let mut down = 0;
@@ -395,8 +395,9 @@ impl App {
         }
     }
 
-    /// Запускает построение маршрута в фоне, если его ещё нет, он устарел
-    /// или запрошено принудительное обновление. Уже идущий запрос не дублируется.
+    /// Starts a background route lookup if no result exists yet, the cached
+    /// one is stale, or a forced refresh was requested. Does not duplicate an
+    /// in-flight request.
     pub fn ensure_route(&mut self, index: usize, force: bool) {
         if index >= self.targets.len() {
             return;
@@ -432,40 +433,25 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
-        let shortcut_key = normalize_shortcut_key(key);
-
-        if shortcut_key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(
-                shortcut_key.code,
-                KeyCode::Char('c') | KeyCode::Char('C')
-            )
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
         {
             return Action::Quit;
         }
 
         if self.add_form.is_some() {
-            // В форме ввода буквы должны попадать в поле как есть, без
-            // перевода раскладки в горячие клавиши.
             self.handle_add_form_key(key);
             return Action::Continue;
         }
 
-        let key = shortcut_key;
-
         if let Some(overlay) = self.overlay {
-            if overlay == Overlay::Details
-                && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T'))
-            {
+            if overlay == Overlay::Details && key.code == KeyCode::Char('t') {
                 self.ensure_route(self.selected, true);
                 return Action::Continue;
             }
             if matches!(
                 key.code,
-                KeyCode::Esc
-                    | KeyCode::Enter
-                    | KeyCode::Char('q')
-                    | KeyCode::Char('Q')
-                    | KeyCode::Char('?')
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('?')
             ) {
                 self.overlay = None;
             }
@@ -473,12 +459,10 @@ impl App {
         }
 
         match key.code {
-            KeyCode::Char('q') | KeyCode::Char('Q') => return Action::Quit,
-            KeyCode::Char('a') | KeyCode::Char('A') => {
-                self.add_form = Some(AddTargetForm::new())
-            }
-            KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => self.select_previous(),
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => self.select_next(),
+            KeyCode::Char('q') => return Action::Quit,
+            KeyCode::Char('a') => self.add_form = Some(AddTargetForm::new()),
+            KeyCode::Up | KeyCode::Char('k') => self.select_previous(),
+            KeyCode::Down | KeyCode::Char('j') => self.select_next(),
             KeyCode::Home | KeyCode::Char('g') => self.selected = 0,
             KeyCode::End | KeyCode::Char('G') => {
                 if !self.targets.is_empty() {
@@ -498,7 +482,7 @@ impl App {
                 }
             }
             KeyCode::Char('R') => self.monitor.check_all(),
-            KeyCode::Char('p') | KeyCode::Char('P') | KeyCode::Char(' ') => self.toggle_pause(),
+            KeyCode::Char('p') | KeyCode::Char(' ') => self.toggle_pause(),
             _ => {}
         }
         Action::Continue
@@ -596,7 +580,7 @@ impl App {
             match port_text.parse::<u16>() {
                 Ok(port) if port > 0 => Some(port),
                 _ => {
-                    self.set_form_error("порт должен быть числом от 1 до 65535".into());
+                    self.set_form_error("port must be a number from 1 to 65535".into());
                     return;
                 }
             }
@@ -615,12 +599,12 @@ impl App {
             .iter()
             .any(|state| state.target.name == target.name)
         {
-            self.set_form_error(format!("цель «{}» уже есть в списке", target.name));
+            self.set_form_error(format!("target \"{}\" is already in the list", target.name));
             return;
         }
 
         if let Err(error) = config::append_target_to_file(&self.config_path, &target) {
-            self.set_form_error(format!("не удалось сохранить: {}", error));
+            self.set_form_error(format!("failed to save: {}", error));
             return;
         }
 
@@ -631,7 +615,7 @@ impl App {
             self.paused,
         ) {
             self.set_form_error(format!(
-                "сохранено в файл, но не удалось запустить проверку: {}",
+                "saved to file, but failed to start the check: {}",
                 error
             ));
             return;
@@ -649,74 +633,16 @@ impl App {
     }
 }
 
-/// Переводит букву русской раскладки ЙЦУКЕН в соответствующую клавишу
-/// английской QWERTY, сохраняя регистр. Нужна для горячих клавиш при
-/// активной русской раскладке (например, й → q, ф → a, к → r, К → R).
-fn map_ru_to_en(c: char) -> Option<char> {
-    let lower = c.to_lowercase().next()?;
-    let latin = match lower {
-        'й' => 'q',
-        'ц' => 'w',
-        'у' => 'e',
-        'к' => 'r',
-        'е' => 't',
-        'н' => 'y',
-        'г' => 'u',
-        'ш' => 'i',
-        'щ' => 'o',
-        'з' => 'p',
-        'х' => '[',
-        'ъ' => ']',
-        'ф' => 'a',
-        'ы' => 's',
-        'в' => 'd',
-        'а' => 'f',
-        'п' => 'g',
-        'р' => 'h',
-        'о' => 'j',
-        'л' => 'k',
-        'д' => 'l',
-        'ж' => ';',
-        'э' => '\'',
-        'я' => 'z',
-        'ч' => 'x',
-        'с' => 'c',
-        'м' => 'v',
-        'и' => 'b',
-        'т' => 'n',
-        'ь' => 'm',
-        'б' => ',',
-        'ю' => '.',
-        '.' => '/',
-        _ => return None,
-    };
-    Some(if c.is_uppercase() {
-        latin.to_ascii_uppercase()
-    } else {
-        latin
-    })
-}
-
-fn normalize_shortcut_key(key: KeyEvent) -> KeyEvent {
-    match key.code {
-        KeyCode::Char(c) => match map_ru_to_en(c) {
-            Some(mapped) => KeyEvent::new(KeyCode::Char(mapped), key.modifiers),
-            None => key,
-        },
-        _ => key,
-    }
-}
-
 pub fn run(config: Config, config_path: PathBuf) -> Result<(), String> {
     let terminate = Arc::new(AtomicBool::new(false));
     for signal in [SIGINT, SIGTERM, SIGHUP] {
         flag::register(signal, Arc::clone(&terminate))
-            .map_err(|e| format!("не удалось установить обработчик сигнала: {}", e))?;
+            .map_err(|e| format!("failed to install signal handler: {}", e))?;
     }
 
     let mut app = App::new(config, config_path)?;
     let mut terminal = ratatui::try_init()
-        .map_err(|e| format!("не удалось инициализировать терминал (нужен интерактивный TTY): {}", e))?;
+        .map_err(|e| format!("failed to initialize terminal (an interactive TTY is required): {}", e))?;
     let result = event_loop(&mut terminal, &mut app, &terminate);
     ratatui::restore();
     result
@@ -735,13 +661,13 @@ fn event_loop(
         app.drain_events();
         terminal
             .draw(|frame| ui::draw(frame, app))
-            .map_err(|e| format!("ошибка отрисовки: {}", e))?;
+            .map_err(|e| format!("draw error: {}", e))?;
 
         let has_input = event::poll(POLL_INTERVAL)
-            .map_err(|e| format!("ошибка чтения ввода: {}", e))?;
+            .map_err(|e| format!("input read error: {}", e))?;
         if has_input {
             loop {
-                match event::read().map_err(|e| format!("ошибка чтения ввода: {}", e))? {
+                match event::read().map_err(|e| format!("input read error: {}", e))? {
                     CrosstermEvent::Key(key) if key.kind == KeyEventKind::Press => {
                         if app.handle_key(key) == Action::Quit {
                             return Ok(());
@@ -751,7 +677,7 @@ fn event_loop(
                     _ => {}
                 }
                 if !event::poll(Duration::ZERO)
-                    .map_err(|e| format!("ошибка чтения ввода: {}", e))?
+                    .map_err(|e| format!("input read error: {}", e))?
                 {
                     break;
                 }
@@ -847,7 +773,7 @@ mod tests {
         assert_eq!(state.total_checks, 3);
         assert_eq!(state.total_ok, 2);
         let total = state.total_uptime_percent().unwrap();
-        assert!((total - 200.0 / 3.0).abs() < 1e-9, "неожиданный uptime: {total}");
+        assert!((total - 200.0 / 3.0).abs() < 1e-9, "unexpected uptime: {total}");
 
         let stats = state.window_stats();
         assert_eq!(stats.total, 2);
@@ -889,33 +815,33 @@ mod tests {
     #[test]
     fn text_field_editing() {
         let mut field = TextField::new();
-        for ch in "Привет".chars() {
+        for ch in "Hello".chars() {
             field.insert(ch);
         }
-        assert_eq!(field.value, "Привет");
-        assert_eq!(field.cursor, 6);
+        assert_eq!(field.value, "Hello");
+        assert_eq!(field.cursor, 5);
 
         field.move_home();
         field.delete();
-        assert_eq!(field.value, "ривет");
+        assert_eq!(field.value, "ello");
         assert_eq!(field.cursor, 0);
 
         field.move_end();
         field.backspace();
-        assert_eq!(field.value, "риве");
-        assert_eq!(field.cursor, 4);
+        assert_eq!(field.value, "ell");
+        assert_eq!(field.cursor, 3);
 
         field.move_left();
         field.insert('X');
-        assert_eq!(field.value, "ривXе");
-        assert_eq!(field.cursor, 4);
+        assert_eq!(field.value, "elXl");
+        assert_eq!(field.cursor, 3);
 
         field.move_right();
         field.move_right();
-        assert_eq!(field.cursor, 5);
-        field.backspace();
-        assert_eq!(field.value, "ривX");
         assert_eq!(field.cursor, 4);
+        field.backspace();
+        assert_eq!(field.value, "elX");
+        assert_eq!(field.cursor, 3);
     }
 
     #[test]
@@ -924,7 +850,7 @@ mod tests {
         app.handle_key(key(KeyCode::Char('a')));
         assert_eq!(app.add_form, Some(AddTargetForm::new()));
 
-        type_text(&mut app, "Веб");
+        type_text(&mut app, "Web");
         app.handle_key(key(KeyCode::Tab));
         type_text(&mut app, "example.com");
         app.handle_key(key(KeyCode::Tab));
@@ -932,7 +858,7 @@ mod tests {
         app.handle_key(key(KeyCode::BackTab));
 
         let form = app.add_form.as_ref().unwrap();
-        assert_eq!(form.name.value, "Веб");
+        assert_eq!(form.name.value, "Web");
         assert_eq!(form.host.value, "example.com");
         assert_eq!(form.port.value, "443");
         assert_eq!(form.active, 1);
@@ -954,15 +880,15 @@ mod tests {
             .error
             .as_deref()
             .unwrap()
-            .contains("пустое имя"));
+            .contains("target name is empty"));
 
-        // Дубликат имени из уже отслеживаемых целей (target-0).
+        // Duplicate name of an already monitored target (target-0).
         type_text(&mut app, "target-0");
         app.handle_key(key(KeyCode::Tab));
         type_text(&mut app, "127.0.0.1");
         app.handle_key(key(KeyCode::Enter));
         let form = app.add_form.as_ref().unwrap();
-        assert!(form.error.as_deref().unwrap().contains("уже есть"));
+        assert!(form.error.as_deref().unwrap().contains("is already in the list"));
         assert_eq!(app.targets.len(), 1);
     }
 
@@ -975,7 +901,7 @@ mod tests {
         let mut app = App::new_for_test_with_path(config, path.clone());
 
         assert_eq!(app.handle_key(key(KeyCode::Char('a'))), Action::Continue);
-        type_text(&mut app, "Новая цель");
+        type_text(&mut app, "New target");
         app.handle_key(key(KeyCode::Tab));
         type_text(&mut app, "127.0.0.1");
         app.handle_key(key(KeyCode::Tab));
@@ -999,7 +925,7 @@ mod tests {
         assert!(app.add_form.is_none());
         assert_eq!(app.targets.len(), 2);
         assert_eq!(app.selected, 1);
-        assert_eq!(app.targets[1].target.name, "Новая цель");
+        assert_eq!(app.targets[1].target.name, "New target");
         assert_eq!(app.targets[1].target.host, "127.0.0.1");
         assert_eq!(app.targets[1].target.port, None);
 
@@ -1007,7 +933,7 @@ mod tests {
         assert_eq!(saved.settings.history, 10);
         assert_eq!(saved.targets.len(), 2);
         assert_eq!(saved.targets[0].name, "old");
-        assert_eq!(saved.targets[1].name, "Новая цель");
+        assert_eq!(saved.targets[1].name, "New target");
         assert_eq!(saved.targets[1].host, "127.0.0.1");
         assert_eq!(saved.targets[1].port, None);
 
@@ -1019,15 +945,15 @@ mod tests {
         let mut app =
             App::new_for_test_with_path(config_with_targets(1, 10), std::env::temp_dir());
         app.handle_key(key(KeyCode::Char('a')));
-        type_text(&mut app, "Новая цель");
+        type_text(&mut app, "New target");
         app.handle_key(key(KeyCode::Tab));
         type_text(&mut app, "127.0.0.1");
         app.handle_key(key(KeyCode::Enter));
 
-        let form = app.add_form.as_ref().expect("форма должна остаться открытой");
-        let error = form.error.as_deref().expect("нужна ошибка сохранения");
-        assert!(error.contains("не удалось сохранить"), "{error}");
-        assert_eq!(form.name.value, "Новая цель");
+        let form = app.add_form.as_ref().expect("form must stay open");
+        let error = form.error.as_deref().expect("expected a save error");
+        assert!(error.contains("failed to save"), "{error}");
+        assert_eq!(form.name.value, "New target");
         assert_eq!(form.host.value, "127.0.0.1");
         assert_eq!(app.targets.len(), 1);
     }
@@ -1084,7 +1010,7 @@ mod tests {
         assert!(app.targets.is_empty());
 
         app.handle_key(key(KeyCode::Char('a')));
-        type_text(&mut app, "Шлюз");
+        type_text(&mut app, "Gateway");
         app.handle_key(key(KeyCode::Tab));
         type_text(&mut app, "10.8.0.1");
         app.handle_key(key(KeyCode::Enter));
@@ -1092,12 +1018,12 @@ mod tests {
         assert!(app.add_form.is_none());
         assert_eq!(app.targets.len(), 1);
         assert_eq!(app.selected, 0);
-        assert_eq!(app.targets[0].target.name, "Шлюз");
+        assert_eq!(app.targets[0].target.name, "Gateway");
         assert_eq!(app.targets[0].target.host, "10.8.0.1");
 
         let saved = Config::load(&path).unwrap();
         assert_eq!(saved.targets.len(), 1);
-        assert_eq!(saved.targets[0].name, "Шлюз");
+        assert_eq!(saved.targets[0].name, "Gateway");
         assert_eq!(saved.targets[0].host, "10.8.0.1");
         assert_eq!(saved.targets[0].port, None);
         assert!(std::fs::read_to_string(&path).unwrap().contains("[[targets]]"));
@@ -1110,7 +1036,7 @@ mod tests {
         let mut app = App::new_for_test(config_with_targets(1, 10));
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(app.overlay, Some(Overlay::Details));
-        let entry = app.routes.get(&0).expect("маршрут должен запрашиваться");
+        let entry = app.routes.get(&0).expect("route lookup must be requested");
         assert!(entry.loading);
         let first_attempt = entry.last_attempt;
 
@@ -1123,7 +1049,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "требует traceroute или tracepath"]
+    #[ignore = "requires traceroute or tracepath"]
     fn route_lookup_completes_for_localhost() {
         let mut app = App::new_for_test(config_with_targets(1, 10));
         app.handle_key(key(KeyCode::Enter));
@@ -1132,101 +1058,34 @@ mod tests {
             app.drain_events();
             if let Some(entry) = app.routes.get(&0) {
                 if !entry.loading {
-                    let result = entry.result.as_ref().expect("результат маршрута");
-                    assert!(result.error.is_none(), "ошибка: {:?}", result.error);
+                    let result = entry.result.as_ref().expect("route result");
+                    assert!(result.error.is_none(), "error: {:?}", result.error);
                     assert!(!result.hops.is_empty());
                     break;
                 }
             }
-            assert!(Instant::now() < deadline, "маршрут не пришёл за 5 с");
+            assert!(Instant::now() < deadline, "route was not received within 5 s");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
     #[test]
-    fn maps_russian_layout_letters_to_qwerty() {
-        assert_eq!(map_ru_to_en('й'), Some('q'));
-        assert_eq!(map_ru_to_en('Й'), Some('Q'));
-        assert_eq!(map_ru_to_en('к'), Some('r'));
-        assert_eq!(map_ru_to_en('К'), Some('R'));
-        assert_eq!(map_ru_to_en('ф'), Some('a'));
-        assert_eq!(map_ru_to_en('з'), Some('p'));
-        assert_eq!(map_ru_to_en('е'), Some('t'));
-        assert_eq!(map_ru_to_en('с'), Some('c'));
-        assert_eq!(map_ru_to_en('л'), Some('k'));
-        assert_eq!(map_ru_to_en('о'), Some('j'));
-        assert_eq!(map_ru_to_en('п'), Some('g'));
-        assert_eq!(map_ru_to_en('П'), Some('G'));
-        assert_eq!(map_ru_to_en('q'), None);
-        assert_eq!(map_ru_to_en('ё'), None);
-    }
-
-    #[test]
-    fn russian_layout_shortcuts_work() {
+    fn non_ascii_letters_are_not_shortcuts() {
         let mut app = App::new_for_test(config_with_targets(3, 10));
-
-        app.handle_key(key(KeyCode::Char('ф'))); // a — добавить
-        assert!(app.add_form.is_some());
-        app.handle_key(key(KeyCode::Esc));
-        assert!(app.add_form.is_none());
-
-        app.handle_key(key(KeyCode::Char('л'))); // k — вверх
-        assert_eq!(app.selected, 2);
-        app.handle_key(key(KeyCode::Char('о'))); // j — вниз
-        assert_eq!(app.selected, 0);
-        app.handle_key(key(KeyCode::Char('П'))); // G — в конец
-        assert_eq!(app.selected, 2);
-        app.handle_key(key(KeyCode::Char('п'))); // g — в начало
-        assert_eq!(app.selected, 0);
-
-        app.handle_key(key(KeyCode::Char('з'))); // p — пауза
-        assert!(app.paused);
-        app.handle_key(key(KeyCode::Char('з')));
-        assert!(!app.paused);
-
-        app.handle_key(key(KeyCode::Char('?')));
-        assert_eq!(app.overlay, Some(Overlay::Help));
         assert_eq!(
-            app.handle_key(key(KeyCode::Char('й'))), // q — закрыть справку
+            app.handle_key(key(KeyCode::Char('\u{0439}'))), // Cyrillic "short i"
             Action::Continue
         );
-        assert_eq!(app.overlay, None);
+        assert!(app.add_form.is_none());
+        assert_eq!(app.selected, 0);
+        app.handle_key(key(KeyCode::Char('\u{043b}'))); // Cyrillic "el"
+        assert_eq!(app.selected, 0);
         assert_eq!(
-            app.handle_key(key(KeyCode::Char('й'))), // q — выход
-            Action::Quit
+            app.handle_key(KeyEvent::new(
+                KeyCode::Char('\u{0441}'),
+                KeyModifiers::CONTROL
+            )),
+            Action::Continue
         );
-    }
-
-    #[test]
-    fn russian_ctrl_c_quits() {
-        let mut app = App::new_for_test(config_with_targets(1, 10));
-        assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('с'), KeyModifiers::CONTROL)),
-            Action::Quit
-        );
-        assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('С'), KeyModifiers::CONTROL)),
-            Action::Quit
-        );
-    }
-
-    #[test]
-    fn russian_letters_are_typed_in_add_form_and_refresh_details() {
-        let mut app = App::new_for_test(config_with_targets(1, 10));
-        app.handle_key(key(KeyCode::Char('ф'))); // a — открыть форму
-        type_text(&mut app, "й");
-        let form = app.add_form.as_ref().unwrap();
-        assert_eq!(form.name.value, "й");
-        assert_eq!(form.name.cursor, 1);
-        assert!(app.add_form.is_some());
-        app.handle_key(key(KeyCode::Esc));
-
-        app.handle_key(key(KeyCode::Enter));
-        assert_eq!(app.overlay, Some(Overlay::Details));
-        app.handle_key(key(KeyCode::Char('е'))); // t — обновить маршрут, не закрывая окно
-        assert_eq!(app.overlay, Some(Overlay::Details));
-        assert!(app.routes.get(&0).is_some());
-        app.handle_key(key(KeyCode::Char('й'))); // q — закрыть подробности
-        assert_eq!(app.overlay, None);
     }
 }

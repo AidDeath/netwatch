@@ -12,12 +12,12 @@ use clap::Parser;
 
 use crate::config::Config;
 
-/// TUI-монитор доступности сетевых ресурсов.
+/// TUI monitor of network resource availability.
 #[derive(Debug, Parser)]
 #[command(name = "netwatch", version, about, long_about = None)]
 struct Cli {
-    /// Путь к файлу конфигурации (TOML). По умолчанию:
-    /// $XDG_CONFIG_HOME/netwatch/config.toml или ~/.config/netwatch/config.toml
+    /// Path to the configuration file (TOML). Default:
+    /// $XDG_CONFIG_HOME/netwatch/config.toml or ~/.config/netwatch/config.toml
     #[arg(short, long, value_name = "FILE")]
     config: Option<PathBuf>,
 }

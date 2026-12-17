@@ -1,29 +1,29 @@
-# Конфигурация netwatch.
-# Путь по умолчанию: ~/.config/netwatch/config.toml
-# (или $XDG_CONFIG_HOME/netwatch/config.toml); переопределяется флагом --config.
+# netwatch configuration.
+# Default path: ~/.config/netwatch/config.toml
+# (or $XDG_CONFIG_HOME/netwatch/config.toml); override with --config.
 
 [settings]
-# Период опроса целей. Поддерживаются единицы ms, s, m.
+# Polling interval. Supported units: ms, s, m.
 interval = "5s"
-# Таймаут одной проверки.
+# Timeout for a single check.
 timeout = "2s"
-# Сколько последних проверок хранить на цель (для uptime и графика).
+# Number of recent checks kept per target (for uptime and sparkline).
 history = 60
 
-# Цель без port проверяется через ICMP ping.
+# Targets without port are checked with ICMP ping.
 [[targets]]
 name = "localhost"
 host = "127.0.0.1"
 
-# Цель с port проверяется через TCP connect.
+# Targets with port are checked with TCP connect.
 [[targets]]
-name = "Веб-сервер"
+name = "Web server"
 host = "example.com"
 port = 443
 
-# Другие примеры:
+# Other examples:
 # [[targets]]
-# name = "Шлюз"
+# name = "Gateway"
 # host = "192.168.1.1"
 #
 # [[targets]]
@@ -32,7 +32,7 @@ port = 443
 # port = 53
 
 [[targets]]
-name = "Сервер центр РОО"
+name = "ROO Center Server"
 host = "10.8.0.3"
 
 [[targets]]

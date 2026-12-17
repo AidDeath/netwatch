@@ -13,10 +13,10 @@ const DNS_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouteHop {
     pub ttl: u8,
-    /// IP перехода; `None` — нет ответа на этом TTL.
+    /// Hop IP; `None` means no reply for this TTL.
     pub ip: Option<String>,
     pub rtt: Option<Duration>,
-    /// Например, `!H` у traceroute.
+    /// For example, `!H` from traceroute.
     pub note: Option<String>,
 }
 
@@ -39,14 +39,14 @@ impl RouteResult {
     }
 }
 
-/// Строит маршрут до цели. Сначала пробует `traceroute` (у него есть
-/// таймаут на хоп и он работает поверх туннелей вроде tun0), затем
-/// `tracepath`. Выполняется в фоне: может занять несколько секунд.
+/// Builds a route to the target. Tries `traceroute` first (it has a per-hop
+/// timeout and works over tunnels such as tun0), then `tracepath`. Runs in
+/// the background: it may take a few seconds.
 pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
     let dest_ip = match resolve_target(host, port.unwrap_or(0), DNS_TIMEOUT) {
         Ok(ip) => ip,
         Err(error) => {
-            return RouteResult::error(format!("не удалось определить IP цели: {}", error));
+            return RouteResult::error(format!("failed to determine target IP: {}", error));
         }
     };
     let destination = dest_ip.to_string();
@@ -58,7 +58,7 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining < Duration::from_millis(500) {
             last_error = Some(format!(
-                "не удалось построить маршрут за {} с",
+                "failed to build a route within {} s",
                 ROUTE_TIMEOUT.as_secs()
             ));
             break;
@@ -82,7 +82,7 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
 
         match run_command(tool, &args, remaining) {
             Err(RunError::NotFound) => {
-                last_error = Some(format!("{} не найден", tool));
+                last_error = Some(format!("{} not found", tool));
             }
             Err(RunError::Failed(message)) => {
                 last_error = Some(message);
@@ -95,7 +95,7 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
                 if !hops.is_empty() {
                     let error = output.timed_out.then(|| {
                         format!(
-                            "построение маршрута прервано по таймауту ({} с); вывод может быть неполным",
+                            "route lookup timed out ({} s); output may be incomplete",
                             ROUTE_TIMEOUT.as_secs()
                         )
                     });
@@ -108,7 +108,7 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
                 }
                 if output.timed_out {
                     last_error = Some(format!(
-                        "{}: превышено время ожидания ({} с)",
+                        "{}: timed out ({} s)",
                         tool,
                         remaining.as_secs().max(1)
                     ));
@@ -124,7 +124,7 @@ pub fn lookup(host: &str, port: Option<u16>) -> RouteResult {
         hops: Vec::new(),
         tool: None,
         error: last_error.or_else(|| {
-            Some("маршрут не построен: установите traceroute или iputils-tracepath".into())
+            Some("route not built: install traceroute or iputils-tracepath".into())
         }),
     }
 }
@@ -153,14 +153,14 @@ fn resolve_target(host: &str, port: u16, timeout: Duration) -> Result<IpAddr, St
     let addrs = match rx.recv_timeout(timeout) {
         Ok(Ok(addrs)) => addrs,
         Ok(Err(message)) => return Err(message),
-        Err(_) => return Err("таймаут DNS".into()),
+        Err(_) => return Err("DNS timeout".into()),
     };
 
-    // Как и traceroute по умолчанию, предпочитаем IPv4, если он есть.
+    // Like default traceroute, prefer IPv4 when available.
     if let Some(ip) = addrs.iter().copied().find(IpAddr::is_ipv4) {
         return Ok(ip);
     }
-    addrs.into_iter().next().ok_or_else(|| "нет адресов".into())
+    addrs.into_iter().next().ok_or_else(|| "no addresses".into())
 }
 
 enum RunError {
@@ -189,7 +189,7 @@ fn run_command(program: &str, args: &[String], timeout: Duration) -> Result<Comm
         Err(error) if error.kind() == ErrorKind::NotFound => return Err(RunError::NotFound),
         Err(error) => {
             return Err(RunError::Failed(format!(
-                "{}: не удалось запустить: {}",
+                "{}: failed to start: {}",
                 program, error
             )));
         }
@@ -221,7 +221,7 @@ fn run_command(program: &str, args: &[String], timeout: Duration) -> Result<Comm
 
     let output = child.wait_with_output().map_err(|error| {
         RunError::Failed(format!(
-            "{}: не удалось прочитать вывод: {}",
+            "{}: failed to read output: {}",
             program, error
         ))
     })?;
@@ -238,10 +238,10 @@ fn describe_failure(tool: &str, output: &CommandOutput) -> String {
     let detail = first_nonempty_line(&output.stderr)
         .or_else(|| first_nonempty_line(&output.stdout));
     match (output.status.code(), detail) {
-        (Some(code), Some(line)) => format!("{}: {} (код {})", tool, line, code),
-        (Some(code), None) => format!("{} завершился с кодом {}", tool, code),
+        (Some(code), Some(line)) => format!("{}: {} (exit code {})", tool, line, code),
+        (Some(code), None) => format!("{} exited with code {}", tool, code),
         (None, Some(line)) => format!("{}: {}", tool, line),
-        (None, None) => format!("{} аварийно завершился", tool),
+        (None, None) => format!("{} terminated abnormally", tool),
     }
 }
 
@@ -261,7 +261,7 @@ fn duration_from_ms(ms: f64) -> Option<Duration> {
         .flatten()
 }
 
-/// Разбирает вывод `traceroute -n -q 1`.
+/// Parses `traceroute -n -q 1` output.
 pub fn parse_traceroute(output: &str) -> Vec<RouteHop> {
     let mut hops = Vec::new();
     for line in output.lines() {
@@ -318,9 +318,8 @@ pub fn parse_traceroute(output: &str) -> Vec<RouteHop> {
     hops
 }
 
-/// Разбирает вывод `tracepath -n`. tracepath может печатать один TTL
-/// несколько раз (например, при обнаружении PMTU) — оставляем последний
-/// ответ для этого TTL.
+/// Parses `tracepath -n` output. tracepath may print the same TTL several
+/// times (for example during PMTU discovery); keep the last reply for that TTL.
 pub fn parse_tracepath(output: &str) -> Vec<RouteHop> {
     let mut hops: Vec<RouteHop> = Vec::new();
     for line in output.lines() {
@@ -455,10 +454,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "требует traceroute или tracepath"]
+    #[ignore = "requires traceroute or tracepath"]
     fn lookup_localhost_works() {
         let result = lookup("127.0.0.1", None);
-        assert!(result.error.is_none(), "ошибка: {:?}", result.error);
+        assert!(result.error.is_none(), "error: {:?}", result.error);
         assert_eq!(result.destination.as_deref(), Some("127.0.0.1"));
         assert!(!result.hops.is_empty());
         assert_eq!(

@@ -3,7 +3,7 @@ name = "netwatch"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "TUI-монитор доступности сетевых ресурсов"
+description = "TUI monitor of network resource availability"
 license = "MIT"
 readme = "README.md"
 
@@ -28,7 +28,7 @@ license-file = ["LICENSE", "4"]
 section = "net"
 priority = "optional"
 depends = "$auto, iputils-ping, traceroute | iputils-tracepath"
-extended-description = "Консольный монитор доступности сетевых ресурсов с TUI. Проверяет хосты по ICMP ping (если порт не указан) или TCP connect (если порт указан); в подробностях показывает маршрут до цели."
+extended-description = "Console TUI monitor of network resource availability. Checks hosts with ICMP ping (when no port is specified) or TCP connect (when a port is specified); the details overlay shows the route to the target."
 assets = [
     ["target/release/netwatch", "usr/bin/", "755"],
     ["README.md", "usr/share/doc/netwatch/README.md", "644"],

@@ -2,9 +2,9 @@
 
 _netwatch() {
     _arguments \
-        '(-c --config)'{-c,--config}'[путь к файлу конфигурации]:file:_files' \
-        '(-h --help)'{-h,--help}'[показать справку]' \
-        '(-V --version)'{-V,--version}'[показать версию]'
+        '(-c --config)'{-c,--config}'[path to the configuration file]:file:_files' \
+        '(-h --help)'{-h,--help}'[show help]' \
+        '(-V --version)'{-V,--version}'[show version]'
 }
 
 _netwatch "$@"

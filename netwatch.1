@@ -1,92 +1,92 @@
-.TH NETWATCH 1 "2026-12-16" "netwatch 0.1.0" "Руководство пользователя"
+.TH NETWATCH 1 "2026-12-17" "netwatch 0.1.0" "User Manual"
 .SH NAME
-netwatch \- консольный TUI-монитор доступности сетевых ресурсов
+netwatch \- console TUI monitor of network resource availability
 .SH SYNOPSIS
 .B netwatch
-[\fB\-c\fR|\fB\-\-config\fR \fIФАЙЛ\fR]
+[\fB\-c\fR|\fB\-\-config\fR \fIFILE\fR]
 .SH DESCRIPTION
 .B netwatch
-показывает в интерактивном псевдографическом интерфейсе состояние целей,
-перечисленных в конфигурационном файле TOML.
-Для каждой цели периодически выполняется проверка:
-если порт не указан \- ICMP ping (через системную утилиту
+shows the state of targets listed in a TOML configuration file in an
+interactive terminal interface.
+Each target is checked periodically:
+when no port is specified, an ICMP ping is performed (via the system
 .BR ping (8)
-из пакета
-.BR iputils-ping ),
-если порт указан \- TCP connect на \fIhost:port\fR.
+from the
+.B iputils-ping
+package); when a port is specified, a TCP connect to \fIhost:port\fR is made.
 .PP
-Интерфейс отображает статус, задержку, uptime по окну истории и спарклайн
-последних проверок. Строки целей разделены пустым рядом, чтобы спарклайны
-соседних строк не сливались визуально. Для выбранной цели доступны подробности:
-статистика
-задержки, потери, время последней проверки, последние результаты и маршрут
-до IP назначения (строится по запросу в фоне, см. раздел ROUTE).
+The interface displays status, latency, window uptime and a sparkline of
+recent checks. Target rows are separated by a blank line so sparklines of
+adjacent rows do not visually merge. For the selected target, details are
+available: latency statistics, loss, time of the last check, recent results,
+and the route to the destination IP (built on demand in the background, see
+the ROUTE section).
 .SH OPTIONS
 .TP
-.BR \-c ", " \-\-config " " \fIФАЙЛ\fR
-Путь к файлу конфигурации. По умолчанию:
+.BR \-c ", " \-\-config " " \fIFILE\fR
+Path to the configuration file. Default:
 .IR $XDG_CONFIG_HOME/netwatch/config.toml
-(если
+(if
 .B XDG_CONFIG_HOME
-задан и абсолютен), иначе
+is set and absolute), otherwise
 .IR $HOME/.config/netwatch/config.toml .
 .TP
 .BR \-h ", " \-\-help
-Показать справку по параметрам командной строки и выйти.
+Show command-line help and exit.
 .TP
 .BR \-V ", " \-\-version
-Показать версию и выйти.
+Show version and exit.
 .SH CONFIGURATION
-Конфигурация задаётся в формате TOML. Неизвестные поля и параметры
-считаются ошибкой. Длительности задаются числом с единицей
+The configuration is written in TOML. Unknown fields and parameters are
+rejected. Durations are specified as a number with a unit:
 .B ms
-(миллисекунды),
+(milliseconds),
 .B s
-(секунды) или
+(seconds), or
 .B m
-(минуты), например
+(minutes), for example
 .BR 500ms ,
 .BR 2s ,
 .BR 1.5s ,
 .BR 1m .
 .PP
-Если файл конфигурации по указанному пути отсутствует при запуске,
+If the configuration file at the chosen path does not exist at startup,
 .B netwatch
-создаёт пустой файл (0 байт) и при необходимости родительский каталог
-в пользовательской директории (обычно
+creates an empty file (0 bytes) and its parent directories when needed in
+the user directory (usually
 .IR ~/.config/netwatch/config.toml ),
-после чего запускается со значениями по умолчанию и пустым списком целей.
-Права root не требуются. Пустой файл или файл без таблиц
+then starts with the default settings and an empty target list.
+No root privileges are required. An empty file or a file without
 .B [[targets]]
-также допустим. Существующий файл не перезаписывается; при ошибке создания
-выводится сообщение и код выхода 2.
+tables is also valid. An existing file is never overwritten; on a creation
+error a message is printed and the exit code is 2.
 .PP
-Если пользовательского конфига ещё нет, но существует валидный старый файл
-.IR /etc/netwatch/config.toml ,
-он один раз копируется в пользовательский путь; существующий пользовательский
-файл не перезаписывается. Дальше используется только файл в домашнем каталоге.
+If the user config does not exist yet but a valid legacy
+.I /etc/netwatch/config.toml
+exists, it is copied once into the user path; an existing user config is
+never overwritten. After that, only the file in the home directory is used.
 .PP
-Секция
+The
 .B [settings]
-необязательна. Значения по умолчанию:
+section is optional. Default values:
 .B interval = "5s"
-(период опроса),
+(polling interval),
 .B timeout = "2s"
-(таймаут одной проверки),
+(timeout for a single check),
 .B history = 60
-(число последних проверок на цель).
+(number of recent checks kept per target).
 .PP
-Каждая цель описывается таблицей
+Each target is described by a
 .B [[targets]]
-с обязательными полями
+table with required fields
 .B name
-и
+and
 .B host
-и необязательным полем
+and an optional
 .B port
-(1\-65535). Имена целей должны быть уникальны.
+field (1\-65535). Target names must be unique.
 .PP
-Пример:
+Example:
 .nf
 [settings]
 interval = "5s"
@@ -98,186 +98,176 @@ name = "localhost"
 host = "127.0.0.1"
 
 [[targets]]
-name = "Веб-сервер"
+name = "Web server"
 host = "example.com"
 port = 443
 .fi
 .SH CHECKS
 .SS ICMP ping
-Запускается
-.B ping \-n \-c 1 \-W \fIсекунды\fR \fIhost\fR
-с окружением
+Runs
+.B ping \-n \-c 1 \-W \fIseconds\fR \fIhost\fR
+with the environment
 .BR LC_ALL=C .
-Таймаут дополнительно контролируется самим
+The timeout is additionally enforced by
 .BR netwatch :
-процесс ping принудительно завершается по истечении
-.B timeout.
-Задержка берётся из строки ответа
-.BR time=... .
+the ping process is killed when
+.B timeout
+expires. Latency is taken from the
+.B time=...
+response line.
 .SS TCP connect
-Имя хоста разрешается с таймаутом
-.BR timeout ,
-затем выполняется подключение с замером времени установки соединения.
-Если у имени несколько адресов, они пробуются по очереди, пока позволяет
-общий таймаут. Соединение сразу закрывается после успешной проверки.
+The host name is resolved with the
+.B timeout
+limit, then a connection is made while measuring the connect time.
+If a host name has several addresses, they are tried in parallel and the
+first successful connect wins, so an unreachable address family does not
+consume the whole timeout. The connection is closed immediately after a
+successful check.
 .PP
-Возможные сообщения об ошибках:
+Possible error messages:
 .BR timeout ,
 .BR "timeout (DNS)" ,
 .BR "connection refused" ,
 .BR "network unreachable" ,
 .BR "host unreachable" ,
 .BR "dns: ..." ,
-.B "ping не найден (установите iputils-ping)".
+.BR "ping not found (install iputils-ping)" .
 .SH KEYS
 .TP
 .B q ", " Ctrl+C
-Выход.
+Quit.
 .TP
-.BR "↑" ", " "↓" ", " k ", " j
-Выбор цели (с циклическим переходом).
+.BR "Up" ", " "Down" ", " k ", " j
+Select target (wraps around).
 .TP
 .BR Home ", " End ", " g ", " G
-Первая или последняя цель.
+First or last target.
 .TP
 .B Enter
-Открыть окно подробностей выбранной цели и запустить построение маршрута.
+Open the details overlay of the selected target and start the route lookup.
 .TP
 .B t
-В окне подробностей \- принудительно обновить маршрут.
+In the details overlay, force a route refresh.
 .TP
 .B a
-Открыть форму добавления новой цели.
+Open the add-target form.
 .TP
 .BR r ", " R
-Внеочередная проверка выбранной цели или всех целей.
+Check the selected target or all targets immediately.
 .TP
 .BR p ", " Space
-Пауза или продолжение опроса. При продолжении проверки выполняются сразу.
+Pause or resume polling. Resuming starts checks immediately.
 .TP
 .B ?
-Справка по клавишам.
+Show key help.
 .TP
 .B Esc
-Закрыть открытое окно.
-.PP
-Горячие клавиши работают в английской и русской (ЙЦУКЕН) раскладках:
-.BR й = q ,
-.BR ф = a ,
-.BR к = r ,
-.BR К = R ,
-.BR з = p ,
-.BR е = t ,
-.BR л = k ,
-.BR о = j ,
-.BR п = g ,
-.BR П = G ;
-.B Ctrl+с
-работает как
-.BR Ctrl+C .
-В форме добавления цели буквы вводятся как текст в выбранной раскладке.
+Close the open overlay.
 .SH ADDING TARGETS
-Клавиша
+The
 .B a
-открывает форму с полями «Имя», «Хост» и «Порт».
-Поле «Порт» необязательно: пустое значение означает ICMP ping, заполненное \- TCP connect.
+key opens a form with the fields "Name", "Host", and "Port".
+The "Port" field is optional: an empty value means ICMP ping, a filled value
+means TCP connect.
 .PP
-В форме:
+In the form:
 .B Tab
-или
-.B ↓
-и
+or
+.B Down
+and
 .B Shift+Tab
-или
-.B ↑
-переключают поля;
-.BR ← ", " → ", " Home ", " End ", " Backspace ", " Delete
-редактируют текст;
+or
+.B Up
+switch fields;
+.BR Left ", " Right ", " Home ", " End ", " Backspace ", " Delete
+edit text;
 .B Enter
-проверяет поля, дописывает цель в файл настроек и запускает её проверку;
+validates the fields, appends the target to the config file, and starts
+checking it;
 .B Esc
-закрывает форму без сохранения.
+closes the form without saving.
 .PP
-Цель добавляется в конец файла отдельным блоком
+The target is appended as a separate
 .B [[targets]]
-с сохранением существующего текста и комментариев.
-Перед записью итоговый файл проверяется целиком, дубликаты имён отклоняются,
-ошибки валидации и записи показываются в форме.
-Для сохранения нужны права на запись в файл настроек; для пользовательского
-файла в домашнем каталоге они есть по умолчанию (sudo не нужен).
-Настройки
+block while preserving existing text and comments.
+Before writing, the resulting file is validated as a whole; duplicate names
+are rejected, and validation or write errors are shown in the form.
+The config file must be writable; the user config in the home directory is
+writable by default (no sudo required).
+The
 .B [settings]
-из интерфейса не изменяются; редактирование и удаление существующих целей
-в TUI пока не предусмотрены.
+values are not changed from the interface; editing and deleting existing
+targets in the TUI is not supported yet.
 .SH ROUTE
-Окно подробностей разделено на две колонки: слева статистика цели, справа \-
-маршрут до её IP. Маршрут не входит в периодические проверки: он строится
-только при открытии подробностей или по клавише
+The details overlay is split into two columns: target statistics on the left
+and the route to its IP on the right. The route is not part of periodic
+checks: it is built only when details are opened or when
 .B t
-в отдельном фоновом потоке, не блокируя интерфейс.
+is pressed, in a separate background thread that does not block the
+interface.
 .PP
-Сначала имя цели разрешается в IP\-адрес (при наличии IPv4 предпочитается он).
-Затем выполняется
+First the target name is resolved to an IP address (IPv4 is preferred when
+available). Then
 .B traceroute \-n \-q 1 \-w 1 \-m 20
-с явным выбором семейства адресов (\-4 или \-6): у него есть таймаут на хоп,
-и он корректно работает поверх туннелей вроде tun0. Если traceroute
-недоступен или не дал переходов, используется
+is run with an explicit address family (\-4 or \-6): it has a per-hop timeout
+and works over tunnels such as tun0. If traceroute is unavailable or returns
+no hops,
 .B tracepath \-n \-m 20
-(обычно не требует привилегий). Максимум 20 переходов, общий бюджет времени
-\- 25 секунд. Молчащие переходы показываются как
-.B * нет ответа
-; примечания traceroute вроде
+is used instead (it usually needs no privileges). At most 20 hops are tried;
+the total route lookup budget is 25 seconds. Silent hops are shown as
+.B * no reply
+; traceroute annotations such as
 .B !H
-выводятся жёлтым. Последний переход, совпавший с IP назначения, выделяется
-зелёным. Результат кэшируется на 60 секунд; повторное открытие подробностей
-не запускает утилиту заново, а
+are shown in yellow. The final hop matching the destination IP is highlighted
+in green. Results are cached for 60 seconds: reopening details does not run
+the tool again, and
 .B t
-запускает обновление (если запрос ещё выполняется, второй не создаётся).
-Ошибки (нет утилиты, нет прав, таймаут, неразрешимое имя) показываются
-в правой колонке и не влияют на мониторинг.
+forces a refresh (no duplicate request is started while one is in flight).
+Errors (missing tool, insufficient privileges, timeout, unresolvable name)
+are shown in the right column and do not affect monitoring.
 .PP
-Для работы маршрута нужен
+Route lookup requires
 .B traceroute
-(пакет traceroute) или
+(package traceroute) or
 .B tracepath
-(пакет iputils\-tracepath).
+(package iputils\-tracepath).
 .SH SIGNALS
-При получении
+On
 .BR SIGINT ,
-.B SIGTERM
-или
+.B SIGTERM ,
+or
 .B SIGHUP
-приложение корректно завершается и восстанавливает режим терминала.
+the application exits cleanly and restores the terminal mode.
 .SH FILES
 .TP
 .I $XDG_CONFIG_HOME/netwatch/config.toml
 .TQ
 .I ~/.config/netwatch/config.toml
-Пользовательская конфигурация по умолчанию (первый путь используется, если
+Default user configuration (the first path is used when
 .B XDG_CONFIG_HOME
-задан и абсолютен). Создаётся автоматически при первом запуске; для
-добавления целей из TUI файл должен быть доступен на запись.
+is set and absolute). Created automatically on first run; the file must be
+writable to add targets from the TUI.
 .TP
 .I /etc/netwatch/config.toml
-Старый системный путь: читается только один раз для миграции в пользовательский
-конфиг, если пользовательского файла ещё нет.
+Legacy system path: read once for migration into the user config only when
+the user config does not exist yet.
 .SH EXIT STATUS
 .TP
 .B 0
-Нормальное завершение.
+Normal exit.
 .TP
 .B 1
-Ошибка инициализации терминала, отрисовки или ввода-вывода.
+Terminal initialization, rendering, or I/O error.
 .TP
 .B 2
-Ошибка конфигурации, пути к ней или создания файла.
+Configuration error, path error, or config file creation error.
 .SH EXAMPLES
 .TP
 .B netwatch
-Запуск с конфигурацией по умолчанию.
+Start with the default user configuration.
 .TP
 .B netwatch \-\-config ~/.config/netwatch/config.toml
-Запуск с пользовательским файлом конфигурации.
+Start with an explicit configuration file.
 .SH SEE ALSO
 .BR ping (8),
 .BR tracepath (8),

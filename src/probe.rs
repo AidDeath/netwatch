@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// Результат одной проверки цели.
+/// Result of a single target check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeResult {
     pub ok: bool,
@@ -30,7 +30,7 @@ impl ProbeResult {
     }
 }
 
-/// Выполняет проверку: ICMP ping без порта, TCP connect с портом.
+/// Runs a check: ICMP ping when no port is given, TCP connect when a port is given.
 pub fn check(host: &str, port: Option<u16>, timeout: Duration) -> ProbeResult {
     match port {
         Some(port) => tcp_check(host, port, timeout),
@@ -38,7 +38,7 @@ pub fn check(host: &str, port: Option<u16>, timeout: Duration) -> ProbeResult {
     }
 }
 
-/// Текст таймаута для сообщений об ошибках: `2s` или `500ms`.
+/// Timeout text for error messages: `2s` or `500ms`.
 pub fn format_timeout(timeout: Duration) -> String {
     if timeout.as_millis() % 1000 == 0 {
         format!("{}s", timeout.as_secs())
@@ -56,7 +56,7 @@ fn tcp_check(host: &str, port: u16, timeout: Duration) -> ProbeResult {
     let deadline = Instant::now() + timeout;
     let addrs = match resolve(host, port, timeout) {
         Ok(addrs) if !addrs.is_empty() => addrs,
-        Ok(_) => return ProbeResult::down("dns: нет адресов"),
+        Ok(_) => return ProbeResult::down("dns: no addresses"),
         Err(ResolveError::Timeout) => return ProbeResult::down("timeout (DNS)"),
         Err(ResolveError::Failed(message)) => {
             return ProbeResult::down(format!("dns: {}", message));
@@ -83,9 +83,9 @@ fn tcp_check(host: &str, port: u16, timeout: Duration) -> ProbeResult {
     connect_any(addrs, deadline)
 }
 
-/// Пробует все адреса имени параллельно и возвращает первый успешный connect.
-/// Так недоступный по одному семейству адресов (например, IPv6) не съедает
-/// весь таймаут до проверки остальных.
+/// Tries all addresses of a host name in parallel and returns the first
+/// successful connect. This way an address family that is unreachable
+/// (for example IPv6) does not consume the whole timeout before the others.
 fn connect_any(addrs: Vec<SocketAddr>, deadline: Instant) -> ProbeResult {
     let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
         return ProbeResult::down("timeout");
@@ -134,8 +134,8 @@ fn resolve(host: &str, port: u16, timeout: Duration) -> Result<Vec<SocketAddr>, 
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
 
-    // getaddrinfo не умеет таймаут, поэтому резолвим в отдельном потоке.
-    // Если поток зависнет, он завершится сам по себе, а проверка получит таймаут.
+    // getaddrinfo has no timeout, so resolve in a separate thread.
+    // If the thread hangs, it will finish on its own while the check times out.
     let host_owned = host.to_string();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -151,7 +151,7 @@ fn resolve(host: &str, port: u16, timeout: Duration) -> Result<Vec<SocketAddr>, 
         Ok(Err(message)) => Err(ResolveError::Failed(message)),
         Err(mpsc::RecvTimeoutError::Timeout) => Err(ResolveError::Timeout),
         Err(mpsc::RecvTimeoutError::Disconnected) => {
-            Err(ResolveError::Failed("резолвер завершился аварийно".into()))
+            Err(ResolveError::Failed("resolver terminated unexpectedly".into()))
         }
     }
 }
@@ -235,13 +235,13 @@ fn ping_check(host: &str, timeout: Duration) -> ProbeResult {
 
 fn classify_spawn_error(error: &std::io::Error) -> String {
     match error.kind() {
-        ErrorKind::NotFound => "ping не найден (установите iputils-ping)".into(),
-        ErrorKind::PermissionDenied => "ping: нет прав на выполнение".into(),
+        ErrorKind::NotFound => "ping not found (install iputils-ping)".into(),
+        ErrorKind::PermissionDenied => "ping: permission denied".into(),
         _ => format!("ping: {}", error),
     }
 }
 
-/// Достаёт RTT из вывода iputils ping: `time=8.44 ms` или `time<1 ms`.
+/// Extracts RTT from iputils ping output: `time=8.44 ms` or `time<1 ms`.
 fn parse_ping_latency(output: &str) -> Option<Duration> {
     let index = output.find("time=").or_else(|| output.find("time<"))?;
     let rest = &output[index + 5..];
@@ -266,7 +266,7 @@ fn classify_ping_failure(stdout: &str, stderr: &str, code: Option<i32>) -> Strin
         || lower.contains("cannot resolve")
         || lower.contains("no address associated")
     {
-        return "dns: не удалось разрешить имя".into();
+        return "dns: could not resolve host name".into();
     }
     if lower.contains("destination host unreachable") {
         return "host unreachable".into();
@@ -284,8 +284,8 @@ fn classify_ping_failure(stdout: &str, stderr: &str, code: Option<i32>) -> Strin
         return format!("ping: {}", line);
     }
     match code {
-        Some(code) => format!("ping: код выхода {}", code),
-        None => "ping: прерван сигналом".into(),
+        Some(code) => format!("ping: exit code {}", code),
+        None => "ping: terminated by signal".into(),
     }
 }
 
@@ -331,7 +331,7 @@ mod tests {
                 "ping: nonexistent.invalid: Name or service not known\n",
                 Some(2)
             ),
-            "dns: не удалось разрешить имя"
+            "dns: could not resolve host name"
         );
         assert_eq!(
             classify_ping_failure(
@@ -372,7 +372,7 @@ mod tests {
         });
 
         let result = check("127.0.0.1", Some(port), Duration::from_millis(500));
-        assert!(result.ok, "ожидался успех, получено: {:?}", result.error);
+        assert!(result.ok, "expected success, got: {:?}", result.error);
         assert!(result.latency.is_some());
         assert!(result.error.is_none());
         handle.join().unwrap();
@@ -394,7 +394,7 @@ mod tests {
             vec![closed_addr, open_addr],
             Instant::now() + Duration::from_millis(500),
         );
-        assert!(result.ok, "ожидался успех, получено: {:?}", result.error);
+        assert!(result.ok, "expected success, got: {:?}", result.error);
         assert!(result.latency.is_some());
         handle.join().unwrap();
     }
@@ -411,10 +411,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "требует системный ping и разрешение на ICMP"]
+    #[ignore = "requires system ping and ICMP permission"]
     fn ping_localhost_works() {
         let result = check("127.0.0.1", None, Duration::from_secs(2));
-        assert!(result.ok, "ожидался успех, получено: {:?}", result.error);
+        assert!(result.ok, "expected success, got: {:?}", result.error);
         assert!(result.latency.is_some());
     }
 }

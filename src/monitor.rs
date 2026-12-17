@@ -17,7 +17,7 @@ pub enum Event {
     Result { index: usize, result: ProbeResult },
 }
 
-/// Запускает по потоку на каждую цель и доставляет результаты в канал событий.
+/// Spawns one thread per target and delivers results to the event channel.
 pub struct Monitor {
     pub events: Receiver<Event>,
     event_tx: Sender<Event>,
@@ -38,7 +38,7 @@ impl Monitor {
                 .spawn(move || {
                     worker_loop(index, target, interval, timeout, false, cmd_rx, event_tx);
                 })
-                .map_err(|e| format!("не удалось запустить поток проверки: {}", e))?;
+                .map_err(|e| format!("failed to start probe thread: {}", e))?;
             workers.push(cmd_tx);
         }
 
@@ -49,8 +49,8 @@ impl Monitor {
         })
     }
 
-    /// Запускает поток проверки для новой цели. Индекс цели равен её позиции
-    /// в списке воркеров (он же индекс в массиве целей приложения).
+    /// Starts a probe thread for a new target. The target index is its position
+    /// in the worker list (which matches its index in the app target list).
     pub fn add_target(
         &mut self,
         target: &Target,
@@ -67,7 +67,7 @@ impl Monitor {
             .spawn(move || {
                 worker_loop(index, target, interval, timeout, paused, cmd_rx, event_tx);
             })
-            .map_err(|e| format!("не удалось запустить поток проверки: {}", e))?;
+            .map_err(|e| format!("failed to start probe thread: {}", e))?;
         self.workers.push(cmd_tx);
         Ok(index)
     }

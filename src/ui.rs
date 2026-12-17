@@ -21,7 +21,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         let message = format!(
-            "Терминал слишком мал: нужно минимум {}×{}, сейчас {}×{}.",
+            "Terminal is too small: need at least {}×{}, current size {}×{}.",
             MIN_WIDTH, MIN_HEIGHT, area.width, area.height
         );
         frame.render_widget(Paragraph::new(message).centered(), area);
@@ -79,14 +79,14 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     if pending > 0 {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(
-            format!("○ {} ожид.", pending),
+            format!("○ {} pending", pending),
             Style::new().fg(Color::Gray),
         ));
     }
     if app.paused {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(
-            " ПАУЗА ",
+            " PAUSED ",
             Style::new()
                 .fg(Color::Black)
                 .bg(Color::Yellow)
@@ -95,7 +95,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     }
 
     let right_text = format!(
-        "интервал {}  ·  {}",
+        "interval {}  ·  {}",
         format_duration_short(app.settings.interval),
         Local::now().format("%H:%M:%S")
     );
@@ -140,16 +140,16 @@ fn render_table(frame: &mut Frame, area: Rect, app: &App) {
     let header_style = Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD);
     let header = Row::new(vec![
         Cell::from(""),
-        Cell::from("Цель"),
-        Cell::from("Адрес"),
-        Cell::from("Тип"),
-        Cell::from(Line::from("Задержка").right_aligned()),
+        Cell::from("Target"),
+        Cell::from("Address"),
+        Cell::from("Type"),
+        Cell::from(Line::from("Latency").right_aligned()),
         Cell::from(Line::from("Uptime").right_aligned()),
-        Cell::from("История"),
+        Cell::from("History"),
     ])
     .style(header_style);
-    // Отступ под шапкой добавляем, только когда в таблице достаточно места,
-    // чтобы на минимальной высоте терминала не пропадали строки целей.
+    // Add a gap below the header only when the table has enough room,
+    // so target rows do not disappear at the minimum terminal height.
     let header = if area.height >= 8 {
         header.bottom_margin(1)
     } else {
@@ -162,7 +162,7 @@ fn render_table(frame: &mut Frame, area: Rect, app: &App) {
         .map(|state| build_row(state, history_width))
         .collect();
 
-    let title = format!(" Цели · {} ", app.targets.len());
+    let title = format!(" Targets · {} ", app.targets.len());
     let table = Table::new(rows, widths)
         .header(header)
         .block(
@@ -190,23 +190,23 @@ fn render_table(frame: &mut Frame, area: Rect, app: &App) {
 fn render_empty_table(frame: &mut Frame, area: Rect) {
     let block = Block::bordered()
         .title(
-            Line::from(" Цели · 0 ")
+            Line::from(" Targets · 0 ")
                 .style(Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD)),
         )
         .border_style(Style::new().fg(Color::DarkGray));
     let lines = vec![
         Line::from(Span::styled(
-            "Целей пока нет",
+            "No targets yet",
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
         ))
         .centered(),
         Line::from(Span::styled(
-            "Нажмите a, чтобы добавить ресурс для мониторинга.",
+            "Press a to add a resource for monitoring,",
             Style::new().fg(Color::Gray),
         ))
         .centered(),
         Line::from(Span::styled(
-            "или допишите [[targets]] в файл настроек и перезапустите.",
+            "or add a [[targets]] block to the config file and restart.",
             Style::new().fg(Color::Gray),
         ))
         .centered(),
@@ -244,8 +244,8 @@ fn build_row<'a>(state: &TargetState, history_width: usize) -> Row<'a> {
         Cell::new(Line::from(uptime_text).right_aligned()).style(uptime_style),
         Cell::new(history_line(state, history_width)),
     ])
-    // Пустая строка между целями, чтобы спарклайны соседних строк
-    // не сливались в один вертикальный график.
+    // A blank line between targets keeps sparklines of adjacent rows
+    // from visually merging into a single chart.
     .bottom_margin(1)
 }
 
@@ -299,13 +299,13 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
     let Some(state) = app.selected_state() else {
         let block = Block::bordered()
             .title(
-                Line::from(" Выбрано ")
+                Line::from(" Selected ")
                     .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
             )
             .border_style(Style::new().fg(Color::DarkGray));
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                "Нажмите a, чтобы добавить первую цель.",
+                "Press a to add your first target.",
                 Style::new().fg(Color::Gray),
             )))
             .block(block),
@@ -314,7 +314,7 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
         return;
     };
 
-    let title = format!(" Выбрано: {} ", state.target.name);
+    let title = format!(" Selected: {} ", state.target.name);
     let block = Block::bordered()
         .title(Line::from(title).style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)))
         .border_style(Style::new().fg(Color::DarkGray));
@@ -326,14 +326,14 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
         "ICMP ping"
     };
     let checked_text = match state.last_checked {
-        Some(at) => format!("проверено {}", format_ago(at.elapsed())),
-        None => "ещё не проверялось".to_string(),
+        Some(at) => format!("checked {}", format_ago(at.elapsed())),
+        None => "not checked yet".to_string(),
     };
     let first_line = Line::from(vec![
         Span::styled(state.target.address(), Style::new().fg(Color::White)),
         Span::styled(
             format!(
-                "  ·  {}  ·  таймаут {}  ·  {}",
+                "  ·  {}  ·  timeout {}  ·  {}",
                 check_kind,
                 format_timeout(app.settings.timeout),
                 checked_text
@@ -343,10 +343,10 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
     ]);
 
     let result_line = match state.last_sample() {
-        None => Line::from(Span::styled("Ожидание первой проверки…", dim)),
+        None => Line::from(Span::styled("Waiting for the first check…", dim)),
         Some(sample) if sample.ok => {
             let mut spans = vec![Span::styled(
-                "Успешно",
+                "Success",
                 Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
             )];
             if let Some(latency) = sample.latency {
@@ -358,10 +358,10 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
             Line::from(spans)
         }
         Some(sample) => {
-            let error = sample.error.as_deref().unwrap_or("неизвестная ошибка");
+            let error = sample.error.as_deref().unwrap_or("unknown error");
             Line::from(vec![
                 Span::styled(
-                    "Ошибка: ",
+                    "Error: ",
                     Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(error.to_string(), Style::new().fg(Color::Red)),
@@ -388,11 +388,11 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
         None => dim,
     };
     let stats_line = Line::from(vec![
-        Span::styled("Задержка: ", dim),
+        Span::styled("Latency: ", dim),
         Span::raw(latency_text),
         Span::styled("   Uptime: ", dim),
         Span::styled(uptime_text, uptime_style),
-        Span::styled(format!("   Потери: {}/{}", stats.fail, stats.total), dim),
+        Span::styled(format!("   Loss: {}/{}", stats.fail, stats.total), dim),
     ]);
 
     let paragraph = Paragraph::new(vec![first_line, result_line, stats_line]).block(block);
@@ -400,15 +400,15 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
-    let pause_label = if app.paused { "дальше" } else { "пауза" };
+    let pause_label = if app.paused { "resume" } else { "pause" };
     let keys: [(&str, &str); 7] = [
-        ("q", "выход"),
-        ("↑↓", "выбор"),
-        ("Enter", "детали"),
-        ("a", "добавить"),
-        ("r", "проверить"),
+        ("q", "quit"),
+        ("↑↓", "select"),
+        ("Enter", "details"),
+        ("a", "add"),
+        ("r", "check"),
         ("p", pause_label),
-        ("?", "помощь"),
+        ("?", "help"),
     ];
 
     let mut spans: Vec<Span<'static>> = Vec::new();
@@ -434,22 +434,22 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
     let key_style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
 
     let bindings: [(&str, &str); 11] = [
-        ("q / Ctrl+C", "выход"),
-        ("↑ ↓ / k j", "выбор цели"),
-        ("Home / End", "первая / последняя цель"),
-        ("Enter", "подробности выбранной цели"),
-        ("t", "обновить маршрут в подробностях"),
-        ("a", "добавить цель (сохранение в конфиг)"),
-        ("r", "проверить выбранную цель сейчас"),
-        ("R", "проверить все цели сейчас"),
-        ("p / Space", "пауза / продолжить"),
-        ("?", "эта справка"),
-        ("Esc", "закрыть окно"),
+        ("q / Ctrl+C", "quit"),
+        ("↑ ↓ / k j", "select target"),
+        ("Home / End", "first / last target"),
+        ("Enter", "details of the selected target"),
+        ("t", "refresh route in details"),
+        ("a", "add target (saves to config)"),
+        ("r", "check selected target now"),
+        ("R", "check all targets now"),
+        ("p / Space", "pause / resume"),
+        ("?", "this help"),
+        ("Esc", "close overlay"),
     ];
 
     let mut lines = vec![
         Line::from(Span::styled(
-            "NETWATCH — мониторинг доступности сети",
+            "NETWATCH — network availability monitor",
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
@@ -463,23 +463,19 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "Без port — ICMP ping, с port — TCP connect.",
+        "No port: ICMP ping. With port: TCP connect.",
         dim,
     )));
     lines.push(Line::from(Span::styled(
-        "Конфиг: ~/.config/netwatch/config.toml (XDG_CONFIG_HOME).",
+        "Config: ~/.config/netwatch/config.toml (XDG_CONFIG_HOME).",
         dim,
     )));
     lines.push(Line::from(Span::styled(
-        "Новая цель сразу дописывается в файл настроек.",
+        "New targets are appended to the config file immediately.",
         dim,
     )));
     lines.push(Line::from(Span::styled(
-        "Маршрут строится в фоне при открытии подробностей.",
-        dim,
-    )));
-    lines.push(Line::from(Span::styled(
-        "Горячие клавиши работают в EN и RU (ЙЦУКЕН) раскладках.",
+        "Route is built in the background when details open.",
         dim,
     )));
 
@@ -488,8 +484,8 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
     let popup = centered_rect(area, width, height);
 
     let block = Block::bordered()
-        .title(Line::from(" Справка ").style(key_style))
-        .title_bottom(Line::from(" Esc / Enter / q — закрыть ").right_aligned().style(dim))
+        .title(Line::from(" Help ").style(key_style))
+        .title_bottom(Line::from(" Esc / Enter / q — close ").right_aligned().style(dim))
         .border_style(Style::new().fg(Color::Cyan));
     let inner_height = popup.height.saturating_sub(2) as usize;
     lines.truncate(inner_height);
@@ -522,11 +518,11 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
     let dim = Style::new().fg(Color::Gray);
     let block = Block::bordered()
         .title(
-            Line::from(" Детали ")
+            Line::from(" Details ")
                 .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
         )
         .title_bottom(
-            Line::from(" t — обновить маршрут · Esc / Enter — закрыть ")
+            Line::from(" t — refresh route · Esc / Enter — close ")
                 .right_aligned()
                 .style(dim),
         )
@@ -567,25 +563,25 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
     let value_style = Style::new().fg(Color::White);
     let (symbol, symbol_style) = status_symbol_style(state.status());
     let status_label = match state.status() {
-        Status::Pending => "ожидание",
+        Status::Pending => "pending",
         Status::Up => "UP",
         Status::Down => "DOWN",
     };
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(vec![
-        Span::styled("Цель: ", label_style),
+        Span::styled("Target: ", label_style),
         Span::styled(
             state.target.name.clone(),
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
         ),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("Адрес: ", label_style),
+        Span::styled("Address: ", label_style),
         Span::styled(state.target.address(), value_style),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("Проверка: ", label_style),
+        Span::styled("Check: ", label_style),
         Span::raw(if state.target.port.is_some() {
             "TCP connect"
         } else {
@@ -593,39 +589,39 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
         }),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("Интервал: ", label_style),
+        Span::styled("Interval: ", label_style),
         Span::raw(format_duration_short(app.settings.interval)),
-        Span::styled(" · Таймаут: ", label_style),
+        Span::styled(" · Timeout: ", label_style),
         Span::raw(format_timeout(app.settings.timeout)),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("История: ", label_style),
+        Span::styled("History: ", label_style),
         Span::raw(app.settings.history.to_string()),
-        Span::styled(" · Работает: ", label_style),
+        Span::styled(" · Running: ", label_style),
         Span::raw(format_elapsed(app.started_at.elapsed())),
     ]));
     lines.push(Line::from(""));
 
     lines.push(Line::from(vec![
-        Span::styled("Статус: ", label_style),
+        Span::styled("Status: ", label_style),
         Span::styled(format!("{} {}", symbol, status_label), symbol_style),
     ]));
     let checked = match state.last_checked {
         Some(at) => format_ago(at.elapsed()),
-        None => "ещё не проверялось".to_string(),
+        None => "not checked yet".to_string(),
     };
     lines.push(Line::from(vec![
-        Span::styled("Последняя проверка: ", label_style),
+        Span::styled("Last check: ", label_style),
         Span::raw(checked),
     ]));
 
     match state.last_sample() {
-        None => lines.push(Line::from(Span::styled("Ожидание первой проверки…", dim))),
+        None => lines.push(Line::from(Span::styled("Waiting for the first check…", dim))),
         Some(sample) if sample.ok => {
             let mut spans = vec![
-                Span::styled("Результат: ", label_style),
+                Span::styled("Result: ", label_style),
                 Span::styled(
-                    "успешно",
+                    "success",
                     Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
                 ),
             ];
@@ -635,11 +631,11 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
             lines.push(Line::from(spans));
         }
         Some(sample) => {
-            let error = sample.error.as_deref().unwrap_or("неизвестная ошибка");
+            let error = sample.error.as_deref().unwrap_or("unknown error");
             lines.push(Line::from(vec![
-                Span::styled("Результат: ", label_style),
+                Span::styled("Result: ", label_style),
                 Span::styled(
-                    "ошибка",
+                    "error",
                     Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(" · "),
@@ -653,7 +649,7 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
     let stats = state.window_stats();
     let latency_text = match (stats.min, stats.avg, stats.max) {
         (Some(min), Some(avg), Some(max)) => format!(
-            "{} / {} / {}",
+            "{}/{}/{}",
             format_latency(min),
             format_latency(avg),
             format_latency(max)
@@ -661,10 +657,10 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
         _ => "—".to_string(),
     };
     lines.push(Line::from(vec![
-        Span::styled("Задержка: ", label_style),
+        Span::styled("Latency: ", label_style),
         Span::raw(latency_text),
     ]));
-    lines.push(Line::from(Span::styled("  (мин / сред / макс)", dim)));
+    lines.push(Line::from(Span::styled("  (min / avg / max)", dim)));
 
     let window_uptime = state.uptime_percent();
     let window_text = window_uptime
@@ -681,9 +677,9 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
     lines.push(Line::from(vec![
         Span::styled("Uptime: ", label_style),
         Span::styled(window_text, window_style),
-        Span::styled(" окно · ", dim),
+        Span::styled(" window · ", dim),
         Span::raw(total_text),
-        Span::styled(" всего", dim),
+        Span::styled(" total", dim),
     ]));
 
     let last_success = match state.last_success {
@@ -691,23 +687,23 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
         None => "—".to_string(),
     };
     lines.push(Line::from(vec![
-        Span::styled("Потери: ", label_style),
+        Span::styled("Loss: ", label_style),
         Span::raw(format!("{}/{}", stats.fail, stats.total)),
-        Span::styled(" · Успех: ", label_style),
+        Span::styled(" · Success: ", label_style),
         Span::raw(last_success),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("Проверок: ", label_style),
+        Span::styled("Checks: ", label_style),
         Span::raw(state.total_checks.to_string()),
-        Span::styled(" · Успешных: ", label_style),
+        Span::styled(" · Successful: ", label_style),
         Span::raw(state.total_ok.to_string()),
     ]));
     lines.push(Line::from(""));
 
     let title = if state.history.is_empty() {
-        "Последние проверки"
+        "Recent checks"
     } else {
-        "Последние проверки (новые сверху)"
+        "Recent checks (newest first)"
     };
     lines.push(Line::from(Span::styled(title, label_style)));
 
@@ -738,7 +734,7 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
                 sample
                     .error
                     .clone()
-                    .unwrap_or_else(|| "неизвестная ошибка".into()),
+                    .unwrap_or_else(|| "unknown error".into()),
                 Style::new().fg(Color::Red),
             ));
         }
@@ -758,22 +754,22 @@ fn build_route_lines(app: &App, index: usize, width: usize) -> Vec<Line<'static>
     let result = entry.and_then(|entry| entry.result.as_ref());
 
     let Some(result) = result else {
-        let mut lines = vec![Line::from(Span::styled("Маршрут", title_style))];
+        let mut lines = vec![Line::from(Span::styled("Route", title_style))];
         if loading {
-            lines.push(Line::from(Span::styled("определяется…", dim)));
+            lines.push(Line::from(Span::styled("building…", dim)));
             lines.push(Line::from(Span::styled(
-                "traceroute / tracepath в фоне",
+                "traceroute / tracepath in background",
                 dim,
             )));
         } else {
-            lines.push(Line::from(Span::styled("нет данных (нажмите t)", dim)));
+            lines.push(Line::from(Span::styled("no data (press t)", dim)));
         }
         return lines;
     };
 
     let destination = result.destination.as_deref().unwrap_or("?");
     let mut lines = vec![Line::from(vec![
-        Span::styled("Маршрут до ", title_style),
+        Span::styled("Route to ", title_style),
         Span::styled(
             destination.to_string(),
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
@@ -786,14 +782,14 @@ fn build_route_lines(app: &App, index: usize, width: usize) -> Vec<Line<'static>
         subtitle.push_str(&format!(
             " · {} {}",
             result.hops.len(),
-            plural_hops(result.hops.len())
+            hops_word(result.hops.len())
         ));
     }
     if loading {
         if !subtitle.is_empty() {
             subtitle.push_str(" · ");
         }
-        subtitle.push_str("обновляется…");
+        subtitle.push_str("refreshing…");
     }
     if !subtitle.is_empty() {
         lines.push(Line::from(Span::styled(subtitle, dim)));
@@ -810,7 +806,7 @@ fn build_route_lines(app: &App, index: usize, width: usize) -> Vec<Line<'static>
 
     if result.hops.is_empty() {
         if result.error.is_none() {
-            lines.push(Line::from(Span::styled("переходы не получены", dim)));
+            lines.push(Line::from(Span::styled("no hops received", dim)));
         }
         return lines;
     }
@@ -836,7 +832,7 @@ fn build_route_lines(app: &App, index: usize, width: usize) -> Vec<Line<'static>
             }
             None => {
                 spans.push(Span::styled("*", Style::new().fg(Color::Yellow)));
-                spans.push(Span::styled("  нет ответа", dim));
+                spans.push(Span::styled("  no reply", dim));
             }
         }
         lines.push(Line::from(spans));
@@ -852,14 +848,14 @@ fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
 
     let width = 84u16.min(area.width.saturating_sub(4)).max(40);
     let inner_width = width.saturating_sub(2) as usize;
-    // " " + метка (5) + " " + поле ввода + " "
+    // " " + label (5) + " " + input field + " "
     let input_width = inner_width.saturating_sub(8);
 
-    let labels = ["Имя", "Хост", "Порт"];
+    let labels = ["Name", "Host", "Port"];
     let placeholders = [
-        "например, Веб-сервер",
-        "example.com или 1.1.1.1",
-        "(необязательно)",
+        "e.g. Web server",
+        "example.com or 1.1.1.1",
+        "(optional)",
     ];
     let fields = [&form.name, &form.host, &form.port];
 
@@ -911,13 +907,13 @@ fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
 
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "Без порта — ICMP ping, с портом — TCP connect.",
+        "No port: ICMP ping. With port: TCP connect.",
         Style::new().fg(Color::Gray),
     )));
 
     match &form.error {
         Some(error) => {
-            for line in wrap_text(&format!("Ошибка: {}", error), inner_width, 2) {
+            for line in wrap_text(&format!("Error: {}", error), inner_width, 2) {
                 lines.push(Line::from(Span::styled(
                     line,
                     Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
@@ -928,7 +924,7 @@ fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
     }
 
     lines.push(Line::from(Span::styled(
-        "Tab/↑↓ — поле · Enter — сохранить · Esc — отмена",
+        "Tab/↑↓ — field · Enter — save · Esc — cancel",
         Style::new().fg(Color::Gray),
     )));
 
@@ -938,11 +934,11 @@ fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
     let popup = centered_rect(area, width, height);
     let block = Block::bordered()
         .title(
-            Line::from(" Добавить цель ")
+            Line::from(" Add target ")
                 .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
         )
         .title_bottom(
-            Line::from(" сохраняется в файл настроек ")
+            Line::from(" saved to the config file ")
                 .right_aligned()
                 .style(Style::new().fg(Color::Gray)),
         )
@@ -961,18 +957,8 @@ fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
     }
 }
 
-fn plural_hops(count: usize) -> &'static str {
-    let mod100 = count % 100;
-    let mod10 = count % 10;
-    if (11..=14).contains(&mod100) {
-        "переходов"
-    } else if mod10 == 1 {
-        "переход"
-    } else if (2..=4).contains(&mod10) {
-        "перехода"
-    } else {
-        "переходов"
-    }
+fn hops_word(count: usize) -> &'static str {
+    if count == 1 { "hop" } else { "hops" }
 }
 
 fn display_width(text: &str) -> usize {
@@ -993,9 +979,9 @@ fn fit_text(text: &str, width: usize) -> String {
     result
 }
 
-/// Готовит содержимое поля ввода шириной `width` колонок с горизонтальной
-/// прокруткой, чтобы курсор всегда оставался видимым. Возвращает также
-/// колонку курсора внутри поля.
+/// Prepares the input field content for the given column `width` with
+/// horizontal scrolling so the cursor always stays visible. Also returns
+/// the cursor column inside the field.
 fn visible_field(value: &str, cursor: usize, width: usize) -> (String, u16) {
     if width == 0 {
         return (String::new(), 0);
@@ -1028,8 +1014,8 @@ fn visible_field(value: &str, cursor: usize, width: usize) -> (String, u16) {
     (shown, cursor_col.min(width.saturating_sub(1)) as u16)
 }
 
-/// Переносит текст по ширине, не более `max_lines` строк; при обрезке
-/// добавляет многоточие в конец последней строки.
+/// Wraps text to the given width with at most `max_lines` lines; when
+/// truncated, appends an ellipsis to the last line.
 fn wrap_text(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     if width == 0 || max_lines == 0 {
         return Vec::new();
@@ -1143,24 +1129,24 @@ fn format_duration_short(duration: Duration) -> String {
 fn format_ago(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs_f64();
     if seconds < 1.0 {
-        "только что".to_string()
+        "just now".to_string()
     } else if seconds < 60.0 {
-        format!("{:.0} с назад", seconds)
+        format!("{:.0} s ago", seconds)
     } else if seconds < 3600.0 {
-        format!("{:.0} мин назад", seconds / 60.0)
+        format!("{:.0} min ago", seconds / 60.0)
     } else {
-        format!("{:.0} ч назад", seconds / 3600.0)
+        format!("{:.0} h ago", seconds / 3600.0)
     }
 }
 
 fn format_elapsed(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();
     if seconds < 60 {
-        format!("{} с", seconds)
+        format!("{} s", seconds)
     } else if seconds < 3600 {
-        format!("{} мин", seconds / 60)
+        format!("{} min", seconds / 60)
     } else {
-        format!("{} ч {} мин", seconds / 3600, (seconds % 3600) / 60)
+        format!("{} h {} min", seconds / 3600, (seconds % 3600) / 60)
     }
 }
 
@@ -1187,12 +1173,12 @@ mod tests {
             },
             targets: vec![
                 Target {
-                    name: "Шлюз".into(),
+                    name: "Gateway".into(),
                     host: "192.168.1.1".into(),
                     port: None,
                 },
                 Target {
-                    name: "Веб".into(),
+                    name: "Web".into(),
                     host: "example.com".into(),
                     port: Some(443),
                 },
@@ -1220,14 +1206,14 @@ mod tests {
         let mut app = App::new_for_test(test_config());
         let output = render_to_string(&mut app, 100, 20);
         assert!(output.contains("NETWATCH"), "{output}");
-        assert!(output.contains("Цели"), "{output}");
-        assert!(output.contains("Шлюз"), "{output}");
+        assert!(output.contains("Targets"), "{output}");
+        assert!(output.contains("Gateway"), "{output}");
         assert!(output.contains("example.com:443"), "{output}");
         assert!(output.contains("ICMP"), "{output}");
         assert!(output.contains("TCP"), "{output}");
-        assert!(output.contains("ожид."), "{output}");
-        assert!(output.contains("Ожидание первой проверки"), "{output}");
-        assert!(output.contains("помощь"), "{output}");
+        assert!(output.contains("pending"), "{output}");
+        assert!(output.contains("Waiting for the first check"), "{output}");
+        assert!(output.contains("help"), "{output}");
     }
 
     #[test]
@@ -1238,10 +1224,10 @@ mod tests {
         };
         let mut app = App::new_for_test(config);
         let output = render_to_string(&mut app, 100, 20);
-        assert!(output.contains("Цели · 0"), "{output}");
-        assert!(output.contains("Целей пока нет"), "{output}");
-        assert!(output.contains("Нажмите a"), "{output}");
-        assert!(output.contains("первую цель"), "{output}");
+        assert!(output.contains("Targets · 0"), "{output}");
+        assert!(output.contains("No targets yet"), "{output}");
+        assert!(output.contains("Press a"), "{output}");
+        assert!(output.contains("first target"), "{output}");
     }
 
     #[test]
@@ -1274,28 +1260,28 @@ mod tests {
         let lines: Vec<&str> = output.lines().collect();
         let first = lines
             .iter()
-            .position(|line| line.contains("Шлюз"))
-            .expect("строка первой цели");
+            .position(|line| line.contains("Gateway"))
+            .expect("first target row");
         let second = lines
             .iter()
-            .position(|line| line.contains("Веб"))
-            .expect("строка второй цели");
+            .position(|line| line.contains("Web"))
+            .expect("second target row");
         assert_eq!(
             second,
             first + 2,
-            "между строками целей должен быть ровно один пустой ряд:\n{output}"
+            "there must be exactly one blank row between target rows:\n{output}"
         );
         let between = lines[first + 1].trim_matches(|c| c == '│' || c == ' ');
         assert!(
             between.is_empty(),
-            "ряд между целями не пустой: {:?}\n{output}",
+            "row between targets is not empty: {:?}\n{output}",
             lines[first + 1]
         );
         assert!(lines[first].contains('▁') || lines[first].contains('█'));
         assert!(lines[second].contains('▁') || lines[second].contains('█'));
 
         let small = render_to_string(&mut app, 76, 12);
-        assert!(small.contains("Шлюз"), "{small}");
+        assert!(small.contains("Gateway"), "{small}");
     }
 
     #[test]
@@ -1303,8 +1289,8 @@ mod tests {
         let mut app = App::new_for_test(test_config());
         app.overlay = Some(Overlay::Help);
         let output = render_to_string(&mut app, 100, 24);
-        assert!(output.contains("Справка"), "{output}");
-        assert!(output.contains("мониторинг доступности сети"), "{output}");
+        assert!(output.contains("Help"), "{output}");
+        assert!(output.contains("network availability monitor"), "{output}");
     }
 
     #[test]
@@ -1313,9 +1299,9 @@ mod tests {
         app.targets[0].apply(ProbeResult::up(Some(Duration::from_millis(1))), 20);
         app.overlay = Some(Overlay::Details);
         let output = render_to_string(&mut app, 100, 30);
-        assert!(output.contains("Детали"), "{output}");
-        assert!(output.contains("Последние проверки"), "{output}");
-        assert!(output.contains("Маршрут"), "{output}");
+        assert!(output.contains("Details"), "{output}");
+        assert!(output.contains("Recent checks"), "{output}");
+        assert!(output.contains("Route"), "{output}");
     }
 
     #[test]
@@ -1361,12 +1347,12 @@ mod tests {
         );
 
         let output = render_to_string(&mut app, 110, 30);
-        assert!(output.contains("Маршрут до 93.184.216.34"), "{output}");
-        assert!(output.contains("tracepath · 3 перехода"), "{output}");
+        assert!(output.contains("Route to 93.184.216.34"), "{output}");
+        assert!(output.contains("tracepath · 3 hops"), "{output}");
         assert!(output.contains("192.168.1.1"), "{output}");
-        assert!(output.contains("нет ответа"), "{output}");
+        assert!(output.contains("no reply"), "{output}");
         assert!(output.contains("!H"), "{output}");
-        assert!(output.contains("обновить маршрут"), "{output}");
+        assert!(output.contains("refresh route"), "{output}");
     }
 
     #[test]
@@ -1386,8 +1372,8 @@ mod tests {
             },
         );
         let output = render_to_string(&mut app, 100, 24);
-        assert!(output.contains("Маршрут"), "{output}");
-        assert!(output.contains("определяется…"), "{output}");
+        assert!(output.contains("Route"), "{output}");
+        assert!(output.contains("building…"), "{output}");
 
         app.routes.insert(
             0,
@@ -1397,44 +1383,44 @@ mod tests {
                 result: Some(RouteResult {
                     destination: Some("10.0.0.1".into()),
                     tool: None,
-                    error: Some("tracepath не найден".into()),
+                    error: Some("tracepath not found".into()),
                     hops: vec![],
                 }),
             },
         );
         let output = render_to_string(&mut app, 100, 24);
-        assert!(output.contains("Маршрут до 10.0.0.1"), "{output}");
-        assert!(output.contains("tracepath не найден"), "{output}");
+        assert!(output.contains("Route to 10.0.0.1"), "{output}");
+        assert!(output.contains("tracepath not found"), "{output}");
     }
 
     #[test]
     fn handles_too_small_terminal() {
         let mut app = App::new_for_test(test_config());
         let output = render_to_string(&mut app, 40, 8);
-        assert!(output.contains("слишком мал"), "{output}");
+        assert!(output.contains("too small"), "{output}");
     }
 
     #[test]
     fn renders_add_form_overlay() {
         let mut app = App::new_for_test(test_config());
         let mut form = crate::app::AddTargetForm::new();
-        form.name.value = "Веб".into();
+        form.name.value = "Web".into();
         form.name.cursor = 3;
         app.add_form = Some(form);
 
         let output = render_to_string(&mut app, 100, 24);
-        assert!(output.contains("Добавить цель"), "{output}");
-        assert!(output.contains("Веб"), "{output}");
-        assert!(output.contains("example.com или 1.1.1.1"), "{output}");
-        assert!(output.contains("(необязательно)"), "{output}");
-        assert!(output.contains("Enter — сохранить"), "{output}");
-        assert!(output.contains("сохраняется в файл настроек"), "{output}");
+        assert!(output.contains("Add target"), "{output}");
+        assert!(output.contains("Web"), "{output}");
+        assert!(output.contains("example.com or 1.1.1.1"), "{output}");
+        assert!(output.contains("(optional)"), "{output}");
+        assert!(output.contains("Enter — save"), "{output}");
+        assert!(output.contains("saved to the config file"), "{output}");
     }
 
     #[test]
     fn wraps_and_truncates_error_text() {
         let lines = wrap_text(
-            "Ошибка: не удалось сохранить очень длинный текст ошибки в файл",
+            "Error: failed to save a very long error message into the file",
             20,
             2,
         );
@@ -1468,13 +1454,11 @@ mod tests {
         assert_eq!(format_duration_short(Duration::from_millis(1500)), "1.5s");
         assert_eq!(format_uptime(100.0), "100%");
         assert_eq!(format_uptime(98.25), "98.2%");
-        assert_eq!(format_ago(Duration::from_millis(500)), "только что");
-        assert_eq!(format_ago(Duration::from_secs(5)), "5 с назад");
-        assert_eq!(format_ago(Duration::from_secs(125)), "2 мин назад");
-        assert_eq!(plural_hops(1), "переход");
-        assert_eq!(plural_hops(3), "перехода");
-        assert_eq!(plural_hops(5), "переходов");
-        assert_eq!(plural_hops(11), "переходов");
-        assert_eq!(plural_hops(21), "переход");
+        assert_eq!(format_ago(Duration::from_millis(500)), "just now");
+        assert_eq!(format_ago(Duration::from_secs(5)), "5 s ago");
+        assert_eq!(format_ago(Duration::from_secs(125)), "2 min ago");
+        assert_eq!(hops_word(1), "hop");
+        assert_eq!(hops_word(2), "hops");
+        assert_eq!(hops_word(5), "hops");
     }
 }
