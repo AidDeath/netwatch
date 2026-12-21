@@ -70,6 +70,10 @@ and
 .B \-\-unicode
 options override this choice. Monitoring, routes, and controls work the same
 in both modes.
+.PP
+The first frame and the first frame after a resize rewrite every screen cell,
+including blank ones, so text shown before launch does not remain visible on
+terminals that do not clear the alternate screen or ignore clear sequences.
 .SH CONFIGURATION
 The configuration is written in TOML. Unknown fields and parameters are
 rejected. Durations are specified as a number with a unit:

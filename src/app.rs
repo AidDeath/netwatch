@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 
 use ratatui::DefaultTerminal;
+use ratatui::buffer::CellDiffOption;
 use ratatui::crossterm::event::{
     self, Event as CrosstermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
 };
@@ -664,15 +665,34 @@ fn event_loop(
     app: &mut App,
     terminate: &AtomicBool,
 ) -> Result<(), String> {
+    // The very first frame and the first frame after a resize must overwrite
+    // every cell, including blank ones. Ratatui's diff normally skips blank
+    // cells, so on terminals that do not clear the alternate screen (or ignore
+    // the clear sequence) old text from before launch would remain visible.
+    let mut force_full_redraw = true;
+
     loop {
         if terminate.load(Ordering::Relaxed) {
             break;
         }
 
         app.drain_events();
+        let full_redraw = force_full_redraw;
         terminal
-            .draw(|frame| ui::draw(frame, app))
+            .draw(|frame| {
+                ui::draw(frame, app);
+                if full_redraw {
+                    let area = frame.area();
+                    let buffer = frame.buffer_mut();
+                    for y in area.top()..area.bottom() {
+                        for x in area.left()..area.right() {
+                            buffer[(x, y)].set_diff_option(CellDiffOption::AlwaysUpdate);
+                        }
+                    }
+                }
+            })
             .map_err(|e| format!("draw error: {}", e))?;
+        force_full_redraw = false;
 
         let has_input = event::poll(POLL_INTERVAL)
             .map_err(|e| format!("input read error: {}", e))?;
@@ -684,7 +704,9 @@ fn event_loop(
                             return Ok(());
                         }
                     }
-                    CrosstermEvent::Resize(_, _) => {}
+                    CrosstermEvent::Resize(_, _) => {
+                        force_full_redraw = true;
+                    }
                     _ => {}
                 }
                 if !event::poll(Duration::ZERO)

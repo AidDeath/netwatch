@@ -46,6 +46,8 @@ On a normal UTF-8 terminal netwatch uses Unicode borders, status dots, and spark
 
 Use `--ascii` to force ASCII glyphs on any terminal (for example, an old SSH client, iLO remote console, or serial console) and `--unicode` to force Unicode if auto-detection is too conservative. Monitoring, routes, and all controls work identically in both modes.
 
+The first frame and the first frame after a resize always rewrite every screen cell, including blank ones. This prevents text that was on screen before launch from remaining visible on terminals that do not clear the alternate screen (or ignore the clear sequence).
+
 ## Build
 
 Requires Rust (edition 2024, rustc ≥ 1.88) and `ping` for ICMP checks.
