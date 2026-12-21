@@ -6,6 +6,7 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState};
+use ratatui::symbols::border;
 use unicode_width::UnicodeWidthChar;
 
 use crate::app::{App, Overlay, Sample, Status, TargetState};
@@ -14,14 +15,94 @@ use crate::probe::format_timeout;
 const MIN_WIDTH: u16 = 76;
 const MIN_HEIGHT: u16 = 12;
 const SPARK_LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+const ASCII_SPARK_LEVELS: [char; 8] = ['_', '.', ':', '-', '=', '+', '*', '#'];
 const DETAILS_OVERLAY_WIDTH: u16 = 112;
 const HELP_OVERLAY_WIDTH: u16 = 68;
+
+const ASCII_BORDER: border::Set<'static> = border::Set {
+    top_left: "+",
+    top_right: "+",
+    bottom_left: "+",
+    bottom_right: "+",
+    vertical_left: "|",
+    vertical_right: "|",
+    horizontal_top: "-",
+    horizontal_bottom: "-",
+};
+
+/// Chooses ASCII glyphs automatically for Linux consoles, basic terminals,
+/// and non-UTF-8 locales. `--ascii` / `--unicode` override this choice.
+pub fn detect_ascii() -> bool {
+    let term = std::env::var("TERM").ok();
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
+    should_use_ascii(term.as_deref(), locale.as_deref())
+}
+
+pub(crate) fn should_use_ascii(term: Option<&str>, locale: Option<&str>) -> bool {
+    let term = term.unwrap_or("").to_ascii_lowercase();
+    let basic_term = term.is_empty()
+        || term == "dumb"
+        || term == "linux"
+        || term == "ansi"
+        || term.starts_with("vt");
+    let utf8_locale = locale
+        .map(|value| {
+            let upper = value.to_ascii_uppercase();
+            upper.contains("UTF-8") || upper.contains("UTF8")
+        })
+        .unwrap_or(false);
+    basic_term || !utf8_locale
+}
+
+fn border_set(ascii: bool) -> border::Set<'static> {
+    if ascii {
+        ASCII_BORDER
+    } else {
+        border::PLAIN
+    }
+}
+
+fn sep(ascii: bool) -> &'static str {
+    if ascii { " | " } else { " · " }
+}
+
+fn sep_char(ascii: bool) -> &'static str {
+    if ascii { "|" } else { "·" }
+}
+
+fn dash(ascii: bool) -> &'static str {
+    if ascii { "-" } else { "—" }
+}
+
+fn spark_levels(ascii: bool) -> &'static [char; 8] {
+    if ascii {
+        &ASCII_SPARK_LEVELS
+    } else {
+        &SPARK_LEVELS
+    }
+}
+
+fn status_symbol_style(status: Status, ascii: bool) -> (&'static str, Style) {
+    match status {
+        Status::Pending => (if ascii { "o" } else { "○" }, Style::new().fg(Color::Gray)),
+        Status::Up => (
+            if ascii { "+" } else { "●" },
+            Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+        ),
+        Status::Down => (
+            if ascii { "x" } else { "●" },
+            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ),
+    }
+}
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         let message = format!(
-            "Terminal is too small: need at least {}×{}, current size {}×{}.",
+            "Terminal is too small: need at least {}x{}, current size {}x{}.",
             MIN_WIDTH, MIN_HEIGHT, area.width, area.height
         );
         frame.render_widget(Paragraph::new(message).centered(), area);
@@ -45,7 +126,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         render_add_overlay(frame, area, app);
     } else {
         match app.overlay {
-            Some(Overlay::Help) => render_help_overlay(frame, area),
+            Some(Overlay::Help) => render_help_overlay(frame, area, app.ascii),
             Some(Overlay::Details) => render_details_overlay(frame, area, app),
             None => {}
         }
@@ -54,6 +135,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let (up, down, pending) = app.counts();
+    let up_symbol = if app.ascii { "+" } else { "●" };
+    let down_symbol = if app.ascii { "x" } else { "●" };
+    let pending_symbol = if app.ascii { "o" } else { "○" };
 
     let mut spans = vec![
         Span::styled(
@@ -65,12 +149,12 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
         ),
         Span::raw("  "),
         Span::styled(
-            format!("● {} up", up),
+            format!("{} {} up", up_symbol, up),
             Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
         ),
         Span::raw("  "),
         Span::styled(
-            format!("● {} down", down),
+            format!("{} {} down", down_symbol, down),
             Style::new()
                 .fg(if down > 0 { Color::Red } else { Color::Gray })
                 .add_modifier(Modifier::BOLD),
@@ -79,7 +163,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     if pending > 0 {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(
-            format!("○ {} pending", pending),
+            format!("{} {} pending", pending_symbol, pending),
             Style::new().fg(Color::Gray),
         ));
     }
@@ -95,8 +179,9 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     }
 
     let right_text = format!(
-        "interval {}  ·  {}",
+        "interval {}{}{}",
         format_duration_short(app.settings.interval),
+        sep(app.ascii),
         Local::now().format("%H:%M:%S")
     );
     let right_width = right_text.chars().count() as u16;
@@ -114,7 +199,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
 
 fn render_table(frame: &mut Frame, area: Rect, app: &App) {
     if app.targets.is_empty() {
-        render_empty_table(frame, area);
+        render_empty_table(frame, area, app.ascii);
         return;
     }
 
@@ -159,19 +244,24 @@ fn render_table(frame: &mut Frame, area: Rect, app: &App) {
     let rows: Vec<Row> = app
         .targets
         .iter()
-        .map(|state| build_row(state, history_width))
+        .map(|state| build_row(state, history_width, app.ascii))
         .collect();
 
-    let title = format!(" Targets · {} ", app.targets.len());
+    let title = format!(
+        " Targets {} {} ",
+        sep_char(app.ascii),
+        app.targets.len()
+    );
     let table = Table::new(rows, widths)
         .header(header)
         .block(
             Block::bordered()
+                .border_set(border_set(app.ascii))
                 .title(Line::from(title).style(Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD)))
                 .border_style(Style::new().fg(Color::DarkGray)),
         )
         .column_spacing(1)
-        .highlight_symbol("▸ ")
+        .highlight_symbol(if app.ascii { "> " } else { "▸ " })
         .row_highlight_style(
             Style::new()
                 .bg(Color::DarkGray)
@@ -187,10 +277,12 @@ fn render_table(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_stateful_widget(table, area, &mut state);
 }
 
-fn render_empty_table(frame: &mut Frame, area: Rect) {
+fn render_empty_table(frame: &mut Frame, area: Rect, ascii: bool) {
+    let title = format!(" Targets {} 0 ", sep_char(ascii));
     let block = Block::bordered()
+        .border_set(border_set(ascii))
         .title(
-            Line::from(" Targets · 0 ")
+            Line::from(title)
                 .style(Style::new().fg(Color::Gray).add_modifier(Modifier::BOLD)),
         )
         .border_style(Style::new().fg(Color::DarkGray));
@@ -214,17 +306,17 @@ fn render_empty_table(frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-fn build_row<'a>(state: &TargetState, history_width: usize) -> Row<'a> {
-    let (symbol, symbol_style) = status_symbol_style(state.status());
+fn build_row<'a>(state: &TargetState, history_width: usize, ascii: bool) -> Row<'a> {
+    let (symbol, symbol_style) = status_symbol_style(state.status(), ascii);
     let last = state.last_sample();
 
     let (latency_text, latency_style) = match last {
-        None => ("—".to_string(), Style::new().fg(Color::Gray)),
+        None => (dash(ascii).to_string(), Style::new().fg(Color::Gray)),
         Some(sample) if sample.ok => match sample.latency {
             Some(latency) => (format_latency(latency), Style::new().fg(Color::White)),
-            None => ("—".to_string(), Style::new().fg(Color::Gray)),
+            None => (dash(ascii).to_string(), Style::new().fg(Color::Gray)),
         },
-        Some(_) => ("—".to_string(), Style::new().fg(Color::Red)),
+        Some(_) => (dash(ascii).to_string(), Style::new().fg(Color::Red)),
     };
 
     let (uptime_text, uptime_style) = match state.uptime_percent() {
@@ -232,7 +324,7 @@ fn build_row<'a>(state: &TargetState, history_width: usize) -> Row<'a> {
             format_uptime(percent),
             Style::new().fg(uptime_color(percent)),
         ),
-        None => ("—".to_string(), Style::new().fg(Color::Gray)),
+        None => (dash(ascii).to_string(), Style::new().fg(Color::Gray)),
     };
 
     Row::new(vec![
@@ -242,14 +334,14 @@ fn build_row<'a>(state: &TargetState, history_width: usize) -> Row<'a> {
         Cell::from(state.target.check_kind()).style(Style::new().fg(Color::Cyan)),
         Cell::new(Line::from(latency_text).right_aligned()).style(latency_style),
         Cell::new(Line::from(uptime_text).right_aligned()).style(uptime_style),
-        Cell::new(history_line(state, history_width)),
+        Cell::new(history_line(state, history_width, ascii)),
     ])
     // A blank line between targets keeps sparklines of adjacent rows
     // from visually merging into a single chart.
     .bottom_margin(1)
 }
 
-fn history_line(state: &TargetState, width: usize) -> Line<'static> {
+fn history_line(state: &TargetState, width: usize, ascii: bool) -> Line<'static> {
     let samples: Vec<&Sample> = state.history.iter().rev().take(width).rev().collect();
     let padding = width.saturating_sub(samples.len());
     let max_ms = samples
@@ -267,7 +359,7 @@ fn history_line(state: &TargetState, width: usize) -> Line<'static> {
     for sample in samples {
         if !sample.ok {
             spans.push(Span::styled(
-                "✕".to_string(),
+                if ascii { "x" } else { "✕" }.to_string(),
                 Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
             ));
         } else if let Some(latency) = sample.latency {
@@ -277,16 +369,17 @@ fn history_line(state: &TargetState, width: usize) -> Line<'static> {
             } else {
                 1.0
             };
-            let index = ((ratio * SPARK_LEVELS.len() as f64).ceil() as usize)
-                .clamp(1, SPARK_LEVELS.len())
+            let levels = spark_levels(ascii);
+            let index = ((ratio * levels.len() as f64).ceil() as usize)
+                .clamp(1, levels.len())
                 - 1;
             spans.push(Span::styled(
-                SPARK_LEVELS[index].to_string(),
+                levels[index].to_string(),
                 Style::new().fg(Color::Green),
             ));
         } else {
             spans.push(Span::styled(
-                "·".to_string(),
+                if ascii { "." } else { "·" }.to_string(),
                 Style::new().fg(Color::Green),
             ));
         }
@@ -298,6 +391,7 @@ fn history_line(state: &TargetState, width: usize) -> Line<'static> {
 fn render_details(frame: &mut Frame, area: Rect, app: &App) {
     let Some(state) = app.selected_state() else {
         let block = Block::bordered()
+            .border_set(border_set(app.ascii))
             .title(
                 Line::from(" Selected ")
                     .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
@@ -316,6 +410,7 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
 
     let title = format!(" Selected: {} ", state.target.name);
     let block = Block::bordered()
+        .border_set(border_set(app.ascii))
         .title(Line::from(title).style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)))
         .border_style(Style::new().fg(Color::DarkGray));
     let dim = Style::new().fg(Color::Gray);
@@ -333,9 +428,12 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
         Span::styled(state.target.address(), Style::new().fg(Color::White)),
         Span::styled(
             format!(
-                "  ·  {}  ·  timeout {}  ·  {}",
+                "{}{}{}timeout {}{}{}",
+                sep(app.ascii),
                 check_kind,
+                sep(app.ascii),
                 format_timeout(app.settings.timeout),
+                sep(app.ascii),
                 checked_text
             ),
             dim,
@@ -343,7 +441,7 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
     ]);
 
     let result_line = match state.last_sample() {
-        None => Line::from(Span::styled("Waiting for the first check…", dim)),
+        None => Line::from(Span::styled("Waiting for the first check...", dim)),
         Some(sample) if sample.ok => {
             let mut spans = vec![Span::styled(
                 "Success",
@@ -351,7 +449,7 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
             )];
             if let Some(latency) = sample.latency {
                 spans.push(Span::styled(
-                    format!("  ·  {}", format_latency(latency)),
+                    format!("{}{}", sep(app.ascii), format_latency(latency)),
                     Style::new().fg(Color::White),
                 ));
             }
@@ -377,12 +475,12 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
             format_latency(avg),
             format_latency(max)
         ),
-        _ => "—".to_string(),
+        _ => dash(app.ascii).to_string(),
     };
     let uptime_percent = state.uptime_percent();
     let uptime_text = uptime_percent
         .map(format_uptime)
-        .unwrap_or_else(|| "—".to_string());
+        .unwrap_or_else(|| dash(app.ascii).to_string());
     let uptime_style = match uptime_percent {
         Some(percent) => Style::new().fg(uptime_color(percent)),
         None => dim,
@@ -403,7 +501,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let pause_label = if app.paused { "resume" } else { "pause" };
     let keys: [(&str, &str); 7] = [
         ("q", "quit"),
-        ("↑↓", "select"),
+        ("Up/Dn", "select"),
         ("Enter", "details"),
         ("a", "add"),
         ("r", "check"),
@@ -429,13 +527,13 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-fn render_help_overlay(frame: &mut Frame, area: Rect) {
+fn render_help_overlay(frame: &mut Frame, area: Rect, ascii: bool) {
     let dim = Style::new().fg(Color::Gray);
     let key_style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
 
     let bindings: [(&str, &str); 11] = [
         ("q / Ctrl+C", "quit"),
-        ("↑ ↓ / k j", "select target"),
+        ("Up/Down, k/j", "select target"),
         ("Home / End", "first / last target"),
         ("Enter", "details of the selected target"),
         ("t", "refresh route in details"),
@@ -449,7 +547,7 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
 
     let mut lines = vec![
         Line::from(Span::styled(
-            "NETWATCH — network availability monitor",
+            "NETWATCH - network availability monitor",
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
@@ -484,8 +582,9 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
     let popup = centered_rect(area, width, height);
 
     let block = Block::bordered()
+        .border_set(border_set(ascii))
         .title(Line::from(" Help ").style(key_style))
-        .title_bottom(Line::from(" Esc / Enter / q — close ").right_aligned().style(dim))
+        .title_bottom(Line::from(" Esc / Enter / q - close ").right_aligned().style(dim))
         .border_style(Style::new().fg(Color::Cyan));
     let inner_height = popup.height.saturating_sub(2) as usize;
     lines.truncate(inner_height);
@@ -517,12 +616,13 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
 
     let dim = Style::new().fg(Color::Gray);
     let block = Block::bordered()
+        .border_set(border_set(app.ascii))
         .title(
             Line::from(" Details ")
                 .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
         )
         .title_bottom(
-            Line::from(" t — refresh route · Esc / Enter — close ")
+            Line::from(" t - refresh route | Esc / Enter - close ")
                 .right_aligned()
                 .style(dim),
         )
@@ -550,8 +650,9 @@ fn render_details_overlay(frame: &mut Frame, area: Rect, app: &App) {
 
     frame.render_widget(Paragraph::new(left_lines), columns[0]);
 
+    let column_separator = if app.ascii { "|" } else { "│" };
     let separators: Vec<Line<'static>> = (0..inner_area.height)
-        .map(|_| Line::from(Span::styled("│", Style::new().fg(Color::DarkGray))))
+        .map(|_| Line::from(Span::styled(column_separator, Style::new().fg(Color::DarkGray))))
         .collect();
     frame.render_widget(Paragraph::new(separators), columns[1]);
     frame.render_widget(Paragraph::new(right_lines), columns[2]);
@@ -561,7 +662,7 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
     let dim = Style::new().fg(Color::Gray);
     let label_style = Style::new().fg(Color::Gray);
     let value_style = Style::new().fg(Color::White);
-    let (symbol, symbol_style) = status_symbol_style(state.status());
+    let (symbol, symbol_style) = status_symbol_style(state.status(), app.ascii);
     let status_label = match state.status() {
         Status::Pending => "pending",
         Status::Up => "UP",
@@ -591,13 +692,13 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
     lines.push(Line::from(vec![
         Span::styled("Interval: ", label_style),
         Span::raw(format_duration_short(app.settings.interval)),
-        Span::styled(" · Timeout: ", label_style),
+        Span::styled(format!("{}Timeout: ", sep(app.ascii)), label_style),
         Span::raw(format_timeout(app.settings.timeout)),
     ]));
     lines.push(Line::from(vec![
         Span::styled("History: ", label_style),
         Span::raw(app.settings.history.to_string()),
-        Span::styled(" · Running: ", label_style),
+        Span::styled(format!("{}Running: ", sep(app.ascii)), label_style),
         Span::raw(format_elapsed(app.started_at.elapsed())),
     ]));
     lines.push(Line::from(""));
@@ -616,7 +717,7 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
     ]));
 
     match state.last_sample() {
-        None => lines.push(Line::from(Span::styled("Waiting for the first check…", dim))),
+        None => lines.push(Line::from(Span::styled("Waiting for the first check...", dim))),
         Some(sample) if sample.ok => {
             let mut spans = vec![
                 Span::styled("Result: ", label_style),
@@ -626,7 +727,7 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
                 ),
             ];
             if let Some(latency) = sample.latency {
-                spans.push(Span::raw(format!(" · {}", format_latency(latency))));
+                spans.push(Span::raw(format!("{}{}", sep(app.ascii), format_latency(latency))));
             }
             lines.push(Line::from(spans));
         }
@@ -638,7 +739,7 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
                     "error",
                     Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
                 ),
-                Span::raw(" · "),
+                Span::raw(sep(app.ascii)),
                 Span::styled(error.to_string(), Style::new().fg(Color::Red)),
             ]));
         }
@@ -654,7 +755,7 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
             format_latency(avg),
             format_latency(max)
         ),
-        _ => "—".to_string(),
+        _ => dash(app.ascii).to_string(),
     };
     lines.push(Line::from(vec![
         Span::styled("Latency: ", label_style),
@@ -665,7 +766,7 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
     let window_uptime = state.uptime_percent();
     let window_text = window_uptime
         .map(format_uptime)
-        .unwrap_or_else(|| "—".to_string());
+        .unwrap_or_else(|| dash(app.ascii).to_string());
     let window_style = match window_uptime {
         Some(percent) => Style::new().fg(uptime_color(percent)),
         None => dim,
@@ -673,29 +774,29 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
     let total_text = state
         .total_uptime_percent()
         .map(format_uptime)
-        .unwrap_or_else(|| "—".to_string());
+        .unwrap_or_else(|| dash(app.ascii).to_string());
     lines.push(Line::from(vec![
         Span::styled("Uptime: ", label_style),
         Span::styled(window_text, window_style),
-        Span::styled(" window · ", dim),
+        Span::styled(format!(" window {} ", sep_char(app.ascii)), dim),
         Span::raw(total_text),
         Span::styled(" total", dim),
     ]));
 
     let last_success = match state.last_success {
         Some(at) => format_ago(at.elapsed()),
-        None => "—".to_string(),
+        None => dash(app.ascii).to_string(),
     };
     lines.push(Line::from(vec![
         Span::styled("Loss: ", label_style),
         Span::raw(format!("{}/{}", stats.fail, stats.total)),
-        Span::styled(" · Success: ", label_style),
+        Span::styled(format!("{}Success: ", sep(app.ascii)), label_style),
         Span::raw(last_success),
     ]));
     lines.push(Line::from(vec![
         Span::styled("Checks: ", label_style),
         Span::raw(state.total_checks.to_string()),
-        Span::styled(" · Successful: ", label_style),
+        Span::styled(format!("{}Successful: ", sep(app.ascii)), label_style),
         Span::raw(state.total_ok.to_string()),
     ]));
     lines.push(Line::from(""));
@@ -727,7 +828,7 @@ fn build_details_left(app: &App, state: &TargetState) -> Vec<Line<'static>> {
             let value = sample
                 .latency
                 .map(format_latency)
-                .unwrap_or_else(|| "—".to_string());
+                .unwrap_or_else(|| dash(app.ascii).to_string());
             spans.push(Span::raw(value));
         } else {
             spans.push(Span::styled(
@@ -756,7 +857,7 @@ fn build_route_lines(app: &App, index: usize, width: usize) -> Vec<Line<'static>
     let Some(result) = result else {
         let mut lines = vec![Line::from(Span::styled("Route", title_style))];
         if loading {
-            lines.push(Line::from(Span::styled("building…", dim)));
+            lines.push(Line::from(Span::styled("building...", dim)));
             lines.push(Line::from(Span::styled(
                 "traceroute / tracepath in background",
                 dim,
@@ -780,23 +881,24 @@ fn build_route_lines(app: &App, index: usize, width: usize) -> Vec<Line<'static>
     if let Some(tool) = &result.tool {
         subtitle.push_str(tool);
         subtitle.push_str(&format!(
-            " · {} {}",
+            "{}{} {}",
+            sep(app.ascii),
             result.hops.len(),
             hops_word(result.hops.len())
         ));
     }
     if loading {
         if !subtitle.is_empty() {
-            subtitle.push_str(" · ");
+            subtitle.push_str(sep(app.ascii));
         }
-        subtitle.push_str("refreshing…");
+        subtitle.push_str("refreshing...");
     }
     if !subtitle.is_empty() {
         lines.push(Line::from(Span::styled(subtitle, dim)));
     }
 
     if let Some(error) = &result.error {
-        for line in wrap_text(error, width.max(1), 2) {
+        for line in wrap_text(error, width.max(1), 2, app.ascii) {
             lines.push(Line::from(Span::styled(
                 line,
                 Style::new().fg(Color::Red),
@@ -913,7 +1015,7 @@ fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
 
     match &form.error {
         Some(error) => {
-            for line in wrap_text(&format!("Error: {}", error), inner_width, 2) {
+            for line in wrap_text(&format!("Error: {}", error), inner_width, 2, app.ascii) {
                 lines.push(Line::from(Span::styled(
                     line,
                     Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
@@ -924,7 +1026,7 @@ fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
     }
 
     lines.push(Line::from(Span::styled(
-        "Tab/↑↓ — field · Enter — save · Esc — cancel",
+        "Tab/Up/Down - field | Enter - save | Esc - cancel",
         Style::new().fg(Color::Gray),
     )));
 
@@ -933,6 +1035,7 @@ fn render_add_overlay(frame: &mut Frame, area: Rect, app: &App) {
         .max(5);
     let popup = centered_rect(area, width, height);
     let block = Block::bordered()
+        .border_set(border_set(app.ascii))
         .title(
             Line::from(" Add target ")
                 .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
@@ -1016,7 +1119,7 @@ fn visible_field(value: &str, cursor: usize, width: usize) -> (String, u16) {
 
 /// Wraps text to the given width with at most `max_lines` lines; when
 /// truncated, appends an ellipsis to the last line.
-fn wrap_text(text: &str, width: usize, max_lines: usize) -> Vec<String> {
+fn wrap_text(text: &str, width: usize, max_lines: usize, ascii: bool) -> Vec<String> {
     if width == 0 || max_lines == 0 {
         return Vec::new();
     }
@@ -1043,11 +1146,13 @@ fn wrap_text(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     }
 
     if truncated {
+        let ellipsis = if ascii { "..." } else { "…" };
+        let ellipsis_width = display_width(ellipsis);
         if let Some(last) = lines.last_mut() {
-            while !last.is_empty() && display_width(last) + 1 > width {
+            while !last.is_empty() && display_width(last) + ellipsis_width > width {
                 last.pop();
             }
-            last.push('…');
+            last.push_str(ellipsis);
         }
     } else if !current.is_empty() || lines.is_empty() {
         lines.push(current);
@@ -1064,20 +1169,6 @@ fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
         y: area.y + (area.height - height) / 2,
         width,
         height,
-    }
-}
-
-fn status_symbol_style(status: Status) -> (&'static str, Style) {
-    match status {
-        Status::Pending => ("○", Style::new().fg(Color::Gray)),
-        Status::Up => (
-            "●",
-            Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
-        ),
-        Status::Down => (
-            "●",
-            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
-        ),
     }
 }
 
@@ -1373,7 +1464,7 @@ mod tests {
         );
         let output = render_to_string(&mut app, 100, 24);
         assert!(output.contains("Route"), "{output}");
-        assert!(output.contains("building…"), "{output}");
+        assert!(output.contains("building..."), "{output}");
 
         app.routes.insert(
             0,
@@ -1413,21 +1504,65 @@ mod tests {
         assert!(output.contains("Web"), "{output}");
         assert!(output.contains("example.com or 1.1.1.1"), "{output}");
         assert!(output.contains("(optional)"), "{output}");
-        assert!(output.contains("Enter — save"), "{output}");
+        assert!(output.contains("Enter - save"), "{output}");
         assert!(output.contains("saved to the config file"), "{output}");
     }
 
     #[test]
     fn wraps_and_truncates_error_text() {
-        let lines = wrap_text(
-            "Error: failed to save a very long error message into the file",
-            20,
-            2,
-        );
+        let text = "Error: failed to save a very long error message into the file";
+        let lines = wrap_text(text, 20, 2, false);
         assert_eq!(lines.len(), 2);
         assert!(display_width(&lines[0]) <= 20);
         assert!(display_width(&lines[1]) <= 20);
         assert!(lines[1].ends_with('…'), "{lines:?}");
+
+        let ascii_lines = wrap_text(text, 20, 2, true);
+        assert_eq!(ascii_lines.len(), 2);
+        assert!(display_width(&ascii_lines[0]) <= 20);
+        assert!(display_width(&ascii_lines[1]) <= 20);
+        assert!(ascii_lines[1].ends_with("..."), "{ascii_lines:?}");
+    }
+
+    #[test]
+    fn renders_ascii_mode_without_unicode_glyphs() {
+        let mut app = App::new_for_test(test_config());
+        app.ascii = true;
+        app.targets[0].apply(ProbeResult::up(Some(Duration::from_millis(5))), 20);
+        app.targets[1].apply(ProbeResult::down("connection refused"), 20);
+        app.selected = 1;
+
+        let output = render_to_string(&mut app, 100, 20);
+        assert!(output.contains("+ Targets | 2 "), "{output}");
+        assert!(output.contains("+ 1 up"), "{output}");
+        assert!(output.contains("x 1 down"), "{output}");
+        assert!(output.contains("connection refused"), "{output}");
+        for glyph in ['┌', '─', '┐', '│', '└', '┘', '●', '○', '▸', '✕', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█', '·', '—', '…'] {
+            assert!(!output.contains(glyph), "ASCII output contains {glyph:?}:\n{output}");
+        }
+        assert!(output.contains('#') || output.contains('_'), "{output}");
+
+        app.overlay = Some(Overlay::Details);
+        let details = render_to_string(&mut app, 100, 30);
+        for glyph in ['┌', '─', '┐', '│', '└', '┘', '●', '○', '▸', '✕', '▁', '█', '·', '—', '…'] {
+            assert!(!details.contains(glyph), "ASCII details contain {glyph:?}:\n{details}");
+        }
+        assert!(details.contains("Route"), "{details}");
+        assert!(details.contains("no data (press t)"), "{details}");
+    }
+
+    #[test]
+    fn chooses_ascii_for_limited_terminals_and_non_utf8_locales() {
+        assert!(should_use_ascii(Some("linux"), Some("en_US.UTF-8")));
+        assert!(should_use_ascii(Some("vt100"), Some("C.UTF-8")));
+        assert!(should_use_ascii(Some("dumb"), Some("en_US.UTF-8")));
+        assert!(should_use_ascii(Some("xterm-256color"), Some("C")));
+        assert!(should_use_ascii(Some("xterm-256color"), None));
+        assert!(should_use_ascii(None, Some("en_US.UTF-8")));
+
+        assert!(!should_use_ascii(Some("xterm-256color"), Some("en_US.UTF-8")));
+        assert!(!should_use_ascii(Some("screen-256color"), Some("C.UTF-8")));
+        assert!(!should_use_ascii(Some("tmux-256color"), Some("C.UTF-8")));
     }
 
     #[test]

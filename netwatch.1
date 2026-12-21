@@ -4,6 +4,7 @@ netwatch \- console TUI monitor of network resource availability
 .SH SYNOPSIS
 .B netwatch
 [\fB\-c\fR|\fB\-\-config\fR \fIFILE\fR]
+[\fB\-\-ascii\fR|\fB\-\-unicode\fR]
 .SH DESCRIPTION
 .B netwatch
 shows the state of targets listed in a TOML configuration file in an
@@ -36,6 +37,39 @@ Show command-line help and exit.
 .TP
 .BR \-V ", " \-\-version
 Show version and exit.
+.TP
+.B \-\-ascii
+Force ASCII-only glyphs for borders, status markers, and sparklines. Useful
+for old SSH clients, iLO/serial consoles, and Linux text consoles with an
+incomplete font or non-UTF-8 output.
+.TP
+.B \-\-unicode
+Force Unicode glyphs even when automatic detection would choose ASCII.
+Conflicts with
+.BR \-\-ascii .
+.SH TERMINAL COMPATIBILITY
+On a normal UTF-8 terminal,
+.B netwatch
+uses Unicode borders, status dots, and sparkline bars. On limited terminals
+it switches to ASCII glyphs automatically when
+.B TERM
+is
+.BR linux ,
+.BR vt* ,
+.BR ansi ,
+.BR dumb ,
+or empty, or when the effective locale
+.RB ( LC_ALL ,
+then
+.BR LC_CTYPE ,
+then
+.BR LANG )
+is not UTF-8. The
+.B \-\-ascii
+and
+.B \-\-unicode
+options override this choice. Monitoring, routes, and controls work the same
+in both modes.
 .SH CONFIGURATION
 The configuration is written in TOML. Unknown fields and parameters are
 rejected. Durations are specified as a number with a unit:
@@ -265,6 +299,9 @@ Configuration error, path error, or config file creation error.
 .TP
 .B netwatch
 Start with the default user configuration.
+.TP
+.B netwatch \-\-ascii
+Force ASCII glyphs on a limited remote console or old terminal.
 .TP
 .B netwatch \-\-config ~/.config/netwatch/config.toml
 Start with an explicit configuration file.

@@ -33,8 +33,18 @@ Configured via a TOML file. Targets without `port` are checked with ICMP ping; t
 - **Details**: `Enter` opens an overlay with statistics (min/avg/max latency, loss, window and total uptime, recent checks) and the route; `?` shows key help.
 - **Controls**: pause/resume, immediate check of the selected target or all targets.
 - **Reliability**: config errors are printed before the TUI starts; form errors (validation, duplicate name, write failure) are shown inside the form; the terminal is restored on exit, panic, and on `SIGINT`/`SIGTERM`/`SIGHUP`.
+- **Terminal compatibility**: on Linux text consoles, iLO/serial terminals, and other limited terminals, Unicode box-drawing and block glyphs may be missing or have the wrong width, which garbles redraws. netwatch automatically falls back to ASCII-only glyphs in such environments, and `--ascii` / `--unicode` override the choice.
 
 There are no `--once`/JSON modes: the application is interactive only.
+
+## Terminal compatibility
+
+On a normal UTF-8 terminal netwatch uses Unicode borders, status dots, and sparkline bars. On limited terminals it switches to ASCII glyphs (`+ - |`, `o / + / x` status markers, `_ . : - = + * #` sparkline bars). Detection is automatic when either:
+
+- `TERM` is `linux`, `vt*`, `ansi`, `dumb`, or empty;
+- the effective locale (`LC_ALL`, then `LC_CTYPE`, then `LANG`) is not UTF-8.
+
+Use `--ascii` to force ASCII glyphs on any terminal (for example, an old SSH client, iLO remote console, or serial console) and `--unicode` to force Unicode if auto-detection is too conservative. Monitoring, routes, and all controls work identically in both modes.
 
 ## Build
 
@@ -43,6 +53,7 @@ Requires Rust (edition 2024, rustc ≥ 1.88) and `ping` for ICMP checks.
 ```sh
 cargo build --release
 ./target/release/netwatch --config config.example.toml
+./target/release/netwatch --ascii    # force ASCII glyphs on a limited terminal
 ./target/release/netwatch --help
 ```
 
@@ -184,7 +195,7 @@ cargo test ping_localhost_works -- --ignored   # requires system ping and ICMP p
 cargo test route_lookup_completes_for_localhost -- --ignored  # requires traceroute or tracepath
 ```
 
-Covered: config parsing and errors, user config path selection (`XDG_CONFIG_HOME` / `~/.config`), legacy `/etc` migration, creating an empty config and directories when the file is missing (without overwriting an existing file), appending a target while preserving comments, ping output parsing, error classification, TCP connect (success and `connection refused`), `traceroute` and `tracepath` parsers (including TTL deduplication and `no reply`), route cache, selection/pause/history/statistics logic, text input with a cursor, add-target form (navigation, validation, duplicates, saving and adding a row, including the first target in an empty config), and TUI rendering via `ratatui::backend::TestBackend` (waiting state, empty target list, up/down, help, details with route/loading/error, add-target form, terminal too small).
+Covered: config parsing and errors, user config path selection (`XDG_CONFIG_HOME` / `~/.config`), legacy `/etc` migration, creating an empty config and directories when the file is missing (without overwriting an existing file), appending a target while preserving comments, ping output parsing, error classification, TCP connect (success and `connection refused`), `traceroute` and `tracepath` parsers (including TTL deduplication and `no reply`), route cache, selection/pause/history/statistics logic, text input with a cursor, add-target form (navigation, validation, duplicates, saving and adding a row, including the first target in an empty config), ASCII fallback detection and ASCII-mode rendering, and TUI rendering via `ratatui::backend::TestBackend` (waiting state, empty target list, up/down, help, details with route/loading/error, add-target form, terminal too small).
 
 ## Limitations and possible future work
 

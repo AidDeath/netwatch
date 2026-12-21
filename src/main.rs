@@ -20,10 +20,25 @@ struct Cli {
     /// $XDG_CONFIG_HOME/netwatch/config.toml or ~/.config/netwatch/config.toml
     #[arg(short, long, value_name = "FILE")]
     config: Option<PathBuf>,
+
+    /// Use ASCII-only glyphs for borders, markers, and sparklines
+    #[arg(long, conflicts_with = "unicode")]
+    ascii: bool,
+
+    /// Force Unicode glyphs even on limited terminals
+    #[arg(long, conflicts_with = "ascii")]
+    unicode: bool,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let ascii = if cli.ascii {
+        true
+    } else if cli.unicode {
+        false
+    } else {
+        ui::detect_ascii()
+    };
     let explicit_config = cli.config.is_some();
     let config_path = match config::resolve_config_path(cli.config) {
         Ok(path) => path,
@@ -46,7 +61,7 @@ fn main() -> ExitCode {
         }
     };
 
-    match app::run(config, config_path) {
+    match app::run(config, config_path, ascii) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("netwatch: {}", error);

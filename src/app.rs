@@ -298,13 +298,15 @@ pub struct App {
     pub routes: HashMap<usize, RouteEntry>,
     pub started_at: Instant,
     pub config_path: PathBuf,
+    /// Use ASCII-only glyphs for borders, status markers, and sparklines.
+    pub ascii: bool,
     monitor: Monitor,
     route_tx: Sender<RouteEvent>,
     route_rx: Receiver<RouteEvent>,
 }
 
 impl App {
-    pub fn new(config: Config, config_path: PathBuf) -> Result<Self, String> {
+    pub fn new(config: Config, config_path: PathBuf, ascii: bool) -> Result<Self, String> {
         let monitor = Monitor::start(
             &config.targets,
             config.settings.interval,
@@ -314,6 +316,7 @@ impl App {
             config.settings,
             config.targets,
             config_path,
+            ascii,
             monitor,
         ))
     }
@@ -322,6 +325,7 @@ impl App {
         settings: Settings,
         targets: Vec<Target>,
         config_path: PathBuf,
+        ascii: bool,
         monitor: Monitor,
     ) -> Self {
         let (route_tx, route_rx) = mpsc::channel();
@@ -335,6 +339,7 @@ impl App {
             routes: HashMap::new(),
             started_at: Instant::now(),
             config_path,
+            ascii,
             monitor,
             route_tx,
             route_rx,
@@ -351,7 +356,13 @@ impl App {
     pub(crate) fn new_for_test_with_path(config: Config, config_path: PathBuf) -> Self {
         let monitor = Monitor::start(&[], config.settings.interval, config.settings.timeout)
             .expect("starting an empty monitor");
-        Self::from_parts(config.settings, config.targets, config_path, monitor)
+        Self::from_parts(
+            config.settings,
+            config.targets,
+            config_path,
+            false,
+            monitor,
+        )
     }
 
     pub fn selected_state(&self) -> Option<&TargetState> {
@@ -633,14 +644,14 @@ impl App {
     }
 }
 
-pub fn run(config: Config, config_path: PathBuf) -> Result<(), String> {
+pub fn run(config: Config, config_path: PathBuf, ascii: bool) -> Result<(), String> {
     let terminate = Arc::new(AtomicBool::new(false));
     for signal in [SIGINT, SIGTERM, SIGHUP] {
         flag::register(signal, Arc::clone(&terminate))
             .map_err(|e| format!("failed to install signal handler: {}", e))?;
     }
 
-    let mut app = App::new(config, config_path)?;
+    let mut app = App::new(config, config_path, ascii)?;
     let mut terminal = ratatui::try_init()
         .map_err(|e| format!("failed to initialize terminal (an interactive TTY is required): {}", e))?;
     let result = event_loop(&mut terminal, &mut app, &terminate);
